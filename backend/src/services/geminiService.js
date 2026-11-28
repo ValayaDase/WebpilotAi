@@ -2,16 +2,72 @@ import { GoogleGenAI, createPartFromFunctionResponse } from "@google/genai";
 import { z } from "zod";
 import { withRetry } from "./recoveryService.js";
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.1-flash-lite-preview";
+const FALLBACK_MODELS = [
+  "gemini-3.1-flash-lite-preview",
+  "gemini-3-flash-preview",
+  "gemini-2.5-flash-lite",
+  "gemini-4-hydrogen",
+];
+const RATE_LIMIT_COOLDOWN_MS = 60_000;
+const NOT_FOUND_COOLDOWN_MS = 3_600_000;
+const modelCooldownUntil = new Map();
+
+function getOrderedCandidateModels(preferredModel) {
+  const unique = [...new Set([preferredModel, ...FALLBACK_MODELS].filter(Boolean))];
+  const now = Date.now();
+  const ready = unique.filter((m) => (modelCooldownUntil.get(m) ?? 0) <= now);
+  return ready.length > 0 ? ready : unique;
+}
+
+function shouldFallbackModel(error) {
+  const status = Number(error?.status);
+  const message = String(error?.message ?? "");
+  return (
+    status === 429 ||
+    error?.category === "RATE_LIMIT" ||
+    status === 404 ||
+    /NOT_FOUND|no longer available/i.test(message)
+  );
+}
 
 /**
- * Wraps Gemini generateContent with transient retry & clean rate-limit errors.
+ * Calls Gemini generateContent with transient retry and automatic model fallback
+ * on rate-limit (429) or unavailable-model (404) errors.
  */
-function callGenerateContent(ai, requestPayload) {
-  return withRetry(() => ai.models.generateContent(requestPayload), {
-    maxRetries: 2,
-    baseDelayMs: 1000,
-  });
+async function callGenerateContentWithFallback(ai, preferredModel, buildRequest) {
+  const candidates = getOrderedCandidateModels(preferredModel);
+  let lastError;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const model = candidates[i];
+    try {
+      const response = await withRetry(
+        () => ai.models.generateContent(buildRequest(model)),
+        {
+          maxRetries: 1,
+          baseDelayMs: 1000,
+        }
+      );
+      return { response, model };
+    } catch (error) {
+      lastError = error;
+      if (!shouldFallbackModel(error) || i === candidates.length - 1) {
+        throw error;
+      }
+
+      const cooldownMs =
+        Number(error?.status) === 404
+          ? NOT_FOUND_COOLDOWN_MS
+          : RATE_LIMIT_COOLDOWN_MS;
+      modelCooldownUntil.set(model, Date.now() + cooldownMs);
+      console.warn(
+        `[Gemini] Model "${model}" unavailable/rate-limited (${error.status}). Falling back to "${candidates[i + 1]}".`
+      );
+    }
+  }
+
+  throw lastError;
 }
 
 /**
@@ -45,19 +101,24 @@ export async function generateText(prompt, options = {}) {
   }
 
   const ai = getGeminiClient();
-  const model = options.model || process.env.GEMINI_MODEL || DEFAULT_MODEL;
+  const preferredModel =
+    options.model || process.env.GEMINI_MODEL || DEFAULT_MODEL;
 
-  const response = await callGenerateContent(ai, {
-    model,
-    contents: prompt.trim(),
-    ...(options.systemInstruction
-      ? {
-          config: {
-            systemInstruction: options.systemInstruction,
-          },
-        }
-      : {}),
-  });
+  const { response, model } = await callGenerateContentWithFallback(
+    ai,
+    preferredModel,
+    (candidateModel) => ({
+      model: candidateModel,
+      contents: prompt.trim(),
+      ...(options.systemInstruction
+        ? {
+            config: {
+              systemInstruction: options.systemInstruction,
+            },
+          }
+        : {}),
+    })
+  );
 
   return {
     text: response.text ?? "",
@@ -82,19 +143,25 @@ export async function generateStructuredJson(prompt, schema, options = {}) {
   }
 
   const ai = getGeminiClient();
-  const model = options.model || process.env.GEMINI_MODEL || DEFAULT_MODEL;
+  const preferredModel =
+    options.model || process.env.GEMINI_MODEL || DEFAULT_MODEL;
+  const responseJsonSchema = z.toJSONSchema(schema);
 
-  const response = await callGenerateContent(ai, {
-    model,
-    contents: prompt.trim(),
-    config: {
-      responseMimeType: "application/json",
-      responseJsonSchema: z.toJSONSchema(schema),
-      ...(options.systemInstruction
-        ? { systemInstruction: options.systemInstruction }
-        : {}),
-    },
-  });
+  const { response, model } = await callGenerateContentWithFallback(
+    ai,
+    preferredModel,
+    (candidateModel) => ({
+      model: candidateModel,
+      contents: prompt.trim(),
+      config: {
+        responseMimeType: "application/json",
+        responseJsonSchema,
+        ...(options.systemInstruction
+          ? { systemInstruction: options.systemInstruction }
+          : {}),
+      },
+    })
+  );
 
   const rawText = response.text?.trim() ?? "";
 
@@ -143,7 +210,8 @@ export async function runWithTools(prompt, options) {
   }
 
   const ai = getGeminiClient();
-  const model = options.model || process.env.GEMINI_MODEL || DEFAULT_MODEL;
+  const preferredModel =
+    options.model || process.env.GEMINI_MODEL || DEFAULT_MODEL;
   const maxIterations = options.maxIterations ?? 5;
 
   const contents = [
@@ -154,24 +222,30 @@ export async function runWithTools(prompt, options) {
   ];
 
   const toolTrace = [];
+  let activeModel = preferredModel;
 
   for (let iteration = 1; iteration <= maxIterations; iteration += 1) {
-    const response = await callGenerateContent(ai, {
-      model,
-      contents,
-      config: {
-        tools: [{ functionDeclarations: options.functionDeclarations }],
-        ...(options.systemInstruction
-          ? { systemInstruction: options.systemInstruction }
-          : {}),
-      },
-    });
+    const { response, model } = await callGenerateContentWithFallback(
+      ai,
+      activeModel,
+      (candidateModel) => ({
+        model: candidateModel,
+        contents,
+        config: {
+          tools: [{ functionDeclarations: options.functionDeclarations }],
+          ...(options.systemInstruction
+            ? { systemInstruction: options.systemInstruction }
+            : {}),
+        },
+      })
+    );
+    activeModel = model;
 
     const functionCalls = response.functionCalls;
 
     if (!functionCalls || functionCalls.length === 0) {
       return {
-        model,
+        model: activeModel,
         iterations: iteration,
         toolTrace,
         finalAnswer: (response.text ?? "").trim(),
@@ -217,7 +291,7 @@ export async function runWithTools(prompt, options) {
   }
 
   return {
-    model,
+    model: activeModel,
     iterations: maxIterations,
     toolTrace,
     finalAnswer: "Stopped after reaching maximum tool iterations.",

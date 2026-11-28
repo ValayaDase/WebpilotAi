@@ -1,6 +1,9 @@
 import { understandTask } from "./taskUnderstandingService.js";
 import { createTaskPlan } from "./taskPlannerService.js";
-import { runObserveDecideActVerifyLoop } from "./agentLoopService.js";
+import {
+  closePausedBrowserSession,
+  runObserveDecideActVerifyLoop,
+} from "./agentLoopService.js";
 import { extractStructuredData } from "./dataExtractorService.js";
 
 /**
@@ -79,8 +82,9 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
   try {
     const loopResult = await runObserveDecideActVerifyLoop(workingTask, {
       headless: options.headless ?? false,
-      maxCycles: options.maxCycles ?? 15,
+      maxCycles: options.maxCycles ?? 20,
       approvedAction: options.approvedAction ?? null,
+      approvedReason: options.approvedReason ?? "",
       previousCycles: options.previousCycles ?? [],
       onCycleLog: async (message) => {
         await persistUpdate({ logMessage: message });
@@ -180,6 +184,7 @@ export async function resolveTaskApproval(
   };
 
   if (!approved) {
+    await closePausedBrowserSession(task.id);
     return persistUpdate({
       status: "failed",
       pendingApproval: resolvedApproval,
@@ -193,9 +198,14 @@ export async function resolveTaskApproval(
     logMessage: `Human approval granted for ${resolvedApproval.action.tool}. Resuming execution.`,
   });
 
-  return executeTaskWithBrowser(updatedTask, persistUpdate, {
-    headless: options.headless ?? false,
-    approvedAction: resolvedApproval.action,
-    previousCycles: task.result?.cycles ?? [],
-  });
+  return executeTaskWithBrowser(
+    { ...updatedTask, preferences: task.preferences ?? updatedTask.preferences },
+    persistUpdate,
+    {
+      headless: options.headless ?? false,
+      approvedAction: resolvedApproval.action,
+      approvedReason: resolvedApproval.reason ?? "",
+      previousCycles: task.result?.cycles ?? [],
+    }
+  );
 }

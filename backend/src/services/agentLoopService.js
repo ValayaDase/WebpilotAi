@@ -3,6 +3,46 @@ import { createPlaywrightMcpClient } from "./playwrightMcpService.js";
 import { AgentDecisionSchema } from "../schemas/taskSchemas.js";
 import { assessActionRisk } from "./approvalService.js";
 
+const MAX_SNAPSHOT_CHARS = 25000;
+
+const pausedBrowserSessions = new Map();
+
+const TOOL_ALLOWED_ARGS = {
+  browser_navigate: new Set(["url"]),
+  browser_navigate_back: new Set([]),
+  browser_click: new Set(["target", "element", "doubleClick", "button", "modifiers"]),
+  browser_type: new Set(["target", "element", "text", "submit", "slowly"]),
+  browser_fill_form: new Set(["fields"]),
+  browser_press_key: new Set(["key"]),
+  browser_select_option: new Set(["target", "element", "values"]),
+  browser_wait_for: new Set(["time", "text", "textGone"]),
+  browser_tabs: new Set(["action", "index", "url", "isolatedContext"]),
+};
+
+const AUTH_ACTION_KEYWORDS =
+  /\b(sign\s*in|log\s*in|login|authenticate|verify\s*account)\b/i;
+
+const LOGIN_ERROR_KEYWORDS =
+  /\b(invalid\s+(username|email|password|credentials)|incorrect\s+(username|password)|epic\s+sadface|authentication\s+failed|login\s+failed|wrong\s+password)\b/i;
+
+/**
+ * Closes and removes any paused Playwright MCP session stored for a task.
+ */
+export async function closePausedBrowserSession(taskId) {
+  if (!taskId || !pausedBrowserSessions.has(taskId)) {
+    return;
+  }
+
+  const session = pausedBrowserSessions.get(taskId);
+  pausedBrowserSessions.delete(taskId);
+
+  try {
+    await session.mcpClient?.disconnect();
+  } catch {
+    // Ignore cleanup failures for already-closed sessions
+  }
+}
+
 const DECIDE_SYSTEM_PROMPT = `
 You are the decision engine of WebPilot AI inside an Observe -> Decide -> Act -> Verify browser loop.
 You work the web the way a human does: navigating sites, comparing listings across tabs, filling multi-field forms, filling carts, and stopping right before final checkout/payment for human approval.
@@ -11,10 +51,12 @@ Rules:
 - Base every decision strictly on the latest Observed Page State and Action History.
 - Use "browser_navigate" first if no useful page is loaded yet.
 - For multi-site tasks (e.g., comparing 3 supplier sites), use "browser_tabs" (action: "new" / "select" / "list") or navigate across sites, record findings, and return to the best supplier to fill the cart.
-- Use "browser_fill_form" to fill multiple form inputs/dropdowns/checkboxes in one step (e.g., login forms, shipping/order forms, search filters), or "browser_type" for a single input field.
+- Use "browser_fill_form" to fill multiple editable form inputs/dropdowns/checkboxes in one step (e.g., login forms, shipping/order forms, search filters), or "browser_type" for a single input field.
+- Never put submit/login buttons (<button> or <input type="submit">) inside "browser_fill_form" fields; always click buttons separately using "browser_click".
 - Always pass the exact element "target" (the [ref=eXX] value from the latest snapshot, e.g. "e12") for click, type, select, and fill_form fields.
 - Set unused fields in actionArgs to null.
-- When you reach checkout / payment / order placement, flag requiresApproval: true on the checkout click/submit action so the human can approve it.
+- When resuming after human approval (e.g., after Login succeeds), verify the updated page state and continue executing the remaining steps of the Execution Plan automatically.
+- When you reach checkout / payment / order placement / final submission, flag requiresApproval: true on the checkout click/submit action so the human can approve it.
 - When you have observed enough information to satisfy the goal (without checkout), return decisionType: "complete" with a clear comparison and finalSummary.
 - If blocked by CAPTCHA or missing credentials, return decisionType: "cannot_complete" with the reason in finalSummary.
 `.trim();
@@ -77,7 +119,7 @@ async function observeBrowserState(mcpClient) {
   return {
     pageUrl,
     pageTitle,
-    snapshotText: rawText.slice(0, 3500),
+    snapshotText: rawText.slice(0, MAX_SNAPSHOT_CHARS),
   };
 }
 
@@ -149,7 +191,7 @@ function resolveSecretPlaceholders(value, testAccount) {
 }
 
 /**
- * 3. ACT: Executes the chosen Playwright MCP tool with non-null arguments.
+ * 3. ACT: Executes the chosen Playwright MCP tool with schema-valid non-null arguments.
  */
 async function executeBrowserAction(mcpClient, decision, taskContext = {}) {
   const toolName = decision.toolName;
@@ -158,10 +200,15 @@ async function executeBrowserAction(mcpClient, decision, taskContext = {}) {
   }
 
   const rawArgs = decision.actionArgs ?? {};
+  const allowedKeys = TOOL_ALLOWED_ARGS[toolName];
   const cleanArgs = {};
 
   for (const [key, value] of Object.entries(rawArgs)) {
-    if (value !== null && value !== undefined) {
+    if (
+      value !== null &&
+      value !== undefined &&
+      (!allowedKeys || allowedKeys.has(key))
+    ) {
       cleanArgs[key] = value;
     }
   }
@@ -191,10 +238,52 @@ async function executeBrowserAction(mcpClient, decision, taskContext = {}) {
   return { toolName, cleanArgs, toolResult };
 }
 
+function isAuthAction(decision, approvedReason = "") {
+  const text = [
+    approvedReason,
+    decision?.thought,
+    decision?.actionArgs?.element,
+    decision?.actionArgs?.text,
+  ]
+    .filter((v) => typeof v === "string")
+    .join(" ");
+  return AUTH_ACTION_KEYWORDS.test(text);
+}
+
+async function waitAndObserveAfterAction(mcpClient, beforeObs, shouldWaitForNav) {
+  let afterObs = await observeBrowserState(mcpClient);
+  if (!shouldWaitForNav) {
+    return afterObs;
+  }
+
+  // Give post-click / post-submit navigation or SPA transition time to settle
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (
+      afterObs.pageUrl !== beforeObs.pageUrl ||
+      (attempt > 0 && afterObs.snapshotText !== beforeObs.snapshotText)
+    ) {
+      break;
+    }
+    try {
+      await mcpClient.callTool("browser_wait_for", { time: 1.5 });
+      afterObs = await observeBrowserState(mcpClient);
+    } catch {
+      break;
+    }
+  }
+
+  return afterObs;
+}
+
 /**
  * 4. VERIFY: Compares page state before and after acting to confirm progress.
  */
-function verifyActionOutcome(beforeObs, afterObs, actionOutcome) {
+function verifyActionOutcome(
+  beforeObs,
+  afterObs,
+  actionOutcome,
+  { isApprovedAuth = false } = {}
+) {
   if (actionOutcome.toolResult?.isError) {
     return {
       passed: false,
@@ -208,6 +297,37 @@ function verifyActionOutcome(beforeObs, afterObs, actionOutcome) {
   const snapshotChanged = beforeObs.snapshotText !== afterObs.snapshotText;
   const pageChanged = urlChanged || titleChanged || snapshotChanged;
 
+  if (isApprovedAuth) {
+    const hadErrorBefore = LOGIN_ERROR_KEYWORDS.test(beforeObs.snapshotText);
+    const hasErrorAfter = LOGIN_ERROR_KEYWORDS.test(afterObs.snapshotText);
+
+    if (!urlChanged && hasErrorAfter && !hadErrorBefore) {
+      return {
+        passed: false,
+        pageChanged,
+        reason:
+          "Login action ran, but an authentication error message appeared on the page.",
+      };
+    }
+
+    if (!pageChanged) {
+      return {
+        passed: false,
+        pageChanged: false,
+        reason:
+          "Login button clicked, but the page did not navigate or update.",
+      };
+    }
+
+    return {
+      passed: true,
+      pageChanged: true,
+      reason: urlChanged
+        ? `Login verified: navigated to ${afterObs.pageUrl}`
+        : "Login verified: page state updated after authentication.",
+    };
+  }
+
   return {
     passed: true,
     pageChanged,
@@ -220,35 +340,42 @@ function verifyActionOutcome(beforeObs, afterObs, actionOutcome) {
 }
 
 function extractFilledFieldsPreview(cycles = []) {
-  const filled = [];
+  const byName = new Map();
   for (const cycle of cycles) {
     if (
+      cycle?.verification?.passed !== false &&
       cycle?.action?.tool === "browser_fill_form" &&
       Array.isArray(cycle?.action?.args?.fields)
     ) {
       for (const field of cycle.action.args.fields) {
-        filled.push({
-          name: field.name,
-          value: field.value,
+        const name = String(field.name || "").trim();
+        if (!name) continue;
+        const isSecret = /password|passcode|pin|otp|cvv|secret/i.test(name);
+        byName.set(name, {
+          name,
+          value: isSecret && field.value ? "***" : field.value,
         });
       }
     }
   }
-  return filled;
+  return Array.from(byName.values());
 }
 
 /**
  * Runs the full Observe -> Decide -> Act -> Verify loop for a task.
  */
 export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
+  const taskId = taskContext?.id;
   const headless = options.headless ?? false;
-  const maxCycles = options.maxCycles ?? 15;
+  const maxCycles = options.maxCycles ?? 20;
   const maxConsecutiveFailures = options.maxConsecutiveFailures ?? 3;
   const onCycleLog = options.onCycleLog;
   const secrets = collectSecrets(taskContext.preferences ?? {});
   let approvedActionRemaining = options.approvedAction ?? null;
+  const approvedReason = options.approvedReason ?? "";
 
   let mcpClient = null;
+  let keepSessionAlive = false;
   const cycles = Array.isArray(options.previousCycles)
     ? [...options.previousCycles]
     : [];
@@ -257,7 +384,39 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
   let recoveryAttempts = 0;
 
   try {
-    mcpClient = await createPlaywrightMcpClient({ headless });
+    if (approvedActionRemaining && taskId && pausedBrowserSessions.has(taskId)) {
+      const savedSession = pausedBrowserSessions.get(taskId);
+      pausedBrowserSessions.delete(taskId);
+      try {
+        await observeBrowserState(savedSession.mcpClient);
+        mcpClient = savedSession.mcpClient;
+        if (onCycleLog) {
+          await onCycleLog(
+            `Resuming existing Playwright session at ${savedSession.pausedAtUrl || "paused page"}.`
+          );
+        }
+      } catch {
+        try {
+          await savedSession.mcpClient?.disconnect();
+        } catch {
+          // Ignore disconnect errors on stale session
+        }
+      }
+    }
+
+    if (!mcpClient) {
+      if (taskId) {
+        await closePausedBrowserSession(taskId);
+      }
+      if (approvedActionRemaining) {
+        const sessionLostError = new Error(
+          "Existing paused browser session is no longer active (server restarted or browser closed). Please re-run the task."
+        );
+        sessionLostError.status = 409;
+        throw sessionLostError;
+      }
+      mcpClient = await createPlaywrightMcpClient({ headless });
+    }
 
     for (let cycle = cycles.length + 1; cycle <= maxCycles; cycle += 1) {
       // 1. OBSERVE
@@ -272,7 +431,7 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
 
       if (approvedActionRemaining) {
         decision = {
-          thought: "Executing human-approved sensitive action.",
+          thought: "Executing human-approved action in the existing browser session.",
           decisionType: "act",
           toolName: approvedActionRemaining.tool,
           actionArgs: approvedActionRemaining.args ?? {},
@@ -335,6 +494,16 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
             resolvedAt: null,
           };
 
+          if (taskId) {
+            pausedBrowserSessions.set(taskId, {
+              mcpClient,
+              headless: Boolean(headless),
+              pausedAtUrl: observation.pageUrl,
+              pausedAt: Date.now(),
+            });
+            keepSessionAlive = true;
+          }
+
           if (onCycleLog) {
             await onCycleLog(
               `Cycle ${cycle}: Paused as pending_form_approval - ${risk.reason}`
@@ -371,12 +540,23 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
         };
       }
 
-      // 4. VERIFY
-      const afterObservation = await observeBrowserState(mcpClient);
+      // 4. VERIFY (wait for navigation/transition after pre-approved submit/login actions)
+      const isApprovedAuth =
+        isPreApproved && isAuthAction(decision, approvedReason);
+      const shouldWaitForNav =
+        isPreApproved ||
+        actionOutcome.toolName === "browser_click" ||
+        actionOutcome.toolName === "browser_press_key";
+      const afterObservation = await waitAndObserveAfterAction(
+        mcpClient,
+        observation,
+        shouldWaitForNav && !actionOutcome.toolResult?.isError
+      );
       const verification = verifyActionOutcome(
         observation,
         afterObservation,
-        actionOutcome
+        actionOutcome,
+        { isApprovedAuth }
       );
 
       let recoveryHint = null;
@@ -438,7 +618,7 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
       observations: observations.slice(-3),
     };
   } finally {
-    if (mcpClient) {
+    if (mcpClient && !keepSessionAlive) {
       await mcpClient.disconnect();
     }
   }

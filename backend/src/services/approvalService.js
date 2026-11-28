@@ -1,5 +1,5 @@
 const FINAL_SUBMIT_OR_CHECKOUT_KEYWORDS =
-  /\b(checkout|place\s*order|complete\s*order|pay\s*now|payment|purchase|buy\s*now|confirm\s*order|submit\s*order|proceed\s*to\s*pay|submit|apply\s*now|confirm|send\s*application|register|delete\s*account|remove\s*account|bank\s*transfer|wire\s*transfer)\b/i;
+  /\b(checkout|place\s*order|complete\s*order|complete\s*purchase|pay\s*now|payment|purchase|buy\s*now|confirm\s*order|submit\s*order|proceed\s*to\s*pay|submit|apply\s*now|confirm|send\s*application|register|delete\s*account|remove\s*account|bank\s*transfer|wire\s*transfer|finish|finalize)\b/i;
 
 const AUTH_KEYWORDS =
   /\b(sign\s*in|log\s*in|login|password|otp|create\s*account)\b/i;
@@ -68,7 +68,15 @@ export function assessActionRisk(decision, taskContext = {}) {
   const submitOrCheckoutMatch = inspectedText.match(
     FINAL_SUBMIT_OR_CHECKOUT_KEYWORDS
   );
-  if (submitOrCheckoutMatch && !(isCartOrSearch && !/checkout|pay|order|submit/i.test(submitOrCheckoutMatch[0]))) {
+  if (
+    submitOrCheckoutMatch &&
+    !(
+      isCartOrSearch &&
+      !/checkout|pay|order|submit|finish|finalize|purchase/i.test(
+        submitOrCheckoutMatch[0]
+      )
+    )
+  ) {
     return {
       requiresApproval: true,
       riskLevel: "high",

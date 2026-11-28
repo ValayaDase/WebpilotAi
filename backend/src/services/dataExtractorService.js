@@ -79,7 +79,7 @@ export async function extractStructuredData(input) {
         `--- Observation ${idx + 1} ---`,
         `URL: ${obs.pageUrl || "unknown"}`,
         `Title: ${obs.pageTitle || "unknown"}`,
-        `Content:\n${(obs.snapshotText || "").slice(0, 3500)}`,
+        `Content:\n${(obs.snapshotText || "").slice(0, 25000)}`,
       ].join("\n");
     })
     .join("\n\n");
