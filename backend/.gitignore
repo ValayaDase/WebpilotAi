@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Next.js build & cache
+.next/
+out/
+build/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment files & secrets (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# Playwright MCP snapshot logs
+.playwright-mcp/
+
+# Logs & debug
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+*.log
+
+# OS & Editor
+.DS_Store
+Thumbs.db

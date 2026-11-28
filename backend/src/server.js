@@ -1,0 +1,56 @@
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import { connectDB } from "./config/db.js";
+import healthRoutes from "./routes/healthRoutes.js";
+import taskRoutes from "./routes/taskRoutes.js";
+
+const app = express();
+const PORT = Number(process.env.PORT) || 5000;
+const allowedOrigin = process.env.FRONTEND_URL || "http://localhost:3000";
+
+app.use(
+  cors({
+    origin: allowedOrigin,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+  })
+);
+app.use(express.json());
+
+// Core API routes (future agent/orchestrator endpoints can be mounted alongside these)
+app.use("/api/health", healthRoutes);
+app.use("/api/tasks", taskRoutes);
+
+app.use((_req, res) => {
+  res.status(404).json({
+    success: false,
+    message: "Route not found.",
+  });
+});
+
+app.use((err, _req, res, _next) => {
+  if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid JSON payload.",
+    });
+  }
+
+  console.error("[Server Error]", err);
+  return res.status(err.status || 500).json({
+    success: false,
+    message: err.message || "Internal server error.",
+  });
+});
+
+async function startServer() {
+  await connectDB();
+
+  app.listen(PORT, () => {
+    console.log(`[Server] WebPilot backend listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer();
+
