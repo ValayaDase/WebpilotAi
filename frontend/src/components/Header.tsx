@@ -1,12 +1,14 @@
 "use client";
 
-import { Menu, Settings, User } from "lucide-react";
+import { BellRing, Menu, Settings, User } from "lucide-react";
 
 export type SystemHealthState = "checking" | "ready" | "offline";
 
 interface HeaderProps {
   title: string;
   healthState: SystemHealthState;
+  pendingApprovalCount?: number;
+  onReviewApprovals?: () => void;
   onOpenMobileMenu: () => void;
   onOpenSettings: () => void;
 }
@@ -14,6 +16,8 @@ interface HeaderProps {
 export function Header({
   title,
   healthState,
+  pendingApprovalCount = 0,
+  onReviewApprovals,
   onOpenMobileMenu,
   onOpenSettings,
 }: HeaderProps) {
@@ -53,6 +57,21 @@ export function Header({
       </div>
 
       <div className="flex items-center gap-3">
+        {pendingApprovalCount > 0 && (
+          <button
+            type="button"
+            onClick={onReviewApprovals}
+            className="inline-flex items-center gap-1.5 rounded-full border border-orange-300 bg-orange-50 px-3 py-1.5 text-xs font-medium text-orange-900 transition-colors hover:bg-orange-100"
+            title="Pending form/checkout approvals require your response"
+          >
+            <BellRing className="h-3.5 w-3.5 text-orange-700" />
+            <span>
+              {pendingApprovalCount} Pending Approval
+              {pendingApprovalCount > 1 ? "s" : ""}
+            </span>
+          </button>
+        )}
+
         <div
           className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium shadow-2xs ${statusConfig.pillClass}`}
         >

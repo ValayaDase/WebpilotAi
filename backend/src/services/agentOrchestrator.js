@@ -79,7 +79,7 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
   try {
     const loopResult = await runObserveDecideActVerifyLoop(workingTask, {
       headless: options.headless ?? false,
-      maxCycles: options.maxCycles ?? 6,
+      maxCycles: options.maxCycles ?? 15,
       approvedAction: options.approvedAction ?? null,
       previousCycles: options.previousCycles ?? [],
       onCycleLog: async (message) => {
@@ -89,16 +89,19 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
 
     const { observations, pendingApproval, ...publicLoopResult } = loopResult;
 
-    if (loopResult.status === "awaiting_approval") {
+    if (
+      loopResult.status === "pending_form_approval" ||
+      loopResult.status === "awaiting_approval"
+    ) {
       return persistUpdate({
-        status: "awaiting_approval",
+        status: "pending_form_approval",
         pendingApproval,
         result: {
           ...publicLoopResult,
           extractedData: null,
         },
         error: null,
-        logMessage: `Awaiting human approval: ${pendingApproval.reason}`,
+        logMessage: `Pending form/checkout approval: ${pendingApproval.reason}`,
       });
     }
 
@@ -157,8 +160,14 @@ export async function resolveTaskApproval(
   persistUpdate,
   options = {}
 ) {
-  if (task.status !== "awaiting_approval" || !task.pendingApproval) {
-    const error = new Error("Task is not currently awaiting human approval.");
+  if (
+    (task.status !== "pending_form_approval" &&
+      task.status !== "awaiting_approval") ||
+    !task.pendingApproval
+  ) {
+    const error = new Error(
+      "Task is not currently in pending form approval status."
+    );
     error.status = 400;
     throw error;
   }

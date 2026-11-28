@@ -3,13 +3,26 @@ export type TaskStatus =
   | "planning"
   | "planned"
   | "running"
+  | "pending_form_approval"
   | "awaiting_approval"
   | "completed"
   | "failed";
 
+export interface TestAccountConfig {
+  username: string;
+  password: string;
+}
+
 export interface TaskPreferences {
   maxResults?: number;
-  [key: string]: string | number | boolean | undefined;
+  allowTestAccountLogin?: boolean;
+  testAccount?: TestAccountConfig;
+  [key: string]:
+    | string
+    | number
+    | boolean
+    | TestAccountConfig
+    | undefined;
 }
 
 export interface TaskUnderstanding {
@@ -77,10 +90,14 @@ export interface PendingApproval {
     tool: string;
     args: Record<string, unknown>;
   };
+  filledFieldsPreview?: Array<{ name: string; value: string }>;
   reason: string;
   thought: string;
   decision: "pending" | "approved" | "rejected";
   comment?: string | null;
+  reminderCount?: number;
+  lastReminderAt?: string | null;
+  reminderIntervalMinutes?: number;
   requestedAt: string;
   resolvedAt: string | null;
 }
@@ -97,7 +114,7 @@ export interface Task {
   logs?: TaskLog[];
   pendingApproval?: PendingApproval | null;
   result?: {
-    status: "completed" | "failed" | "awaiting_approval";
+    status: "completed" | "failed" | "pending_form_approval" | "awaiting_approval";
     summary: string;
     totalCycles: number;
     recoveryAttempts?: number;
@@ -133,4 +150,63 @@ export interface HealthResponse {
 export interface ApiErrorResponse {
   success: false;
   message: string;
+}
+
+export interface TaskActionResponse {
+  success: boolean;
+  message: string;
+  task: Task;
+}
+
+export interface ApprovalPayload {
+  approved: boolean;
+  comment?: string;
+  headless?: boolean;
+}
+
+export type ScheduleFrequency = "weekly" | "daily" | "hourly";
+
+export interface ScheduledJob {
+  id: string;
+  name: string;
+  instruction: string;
+  preferences?: TaskPreferences;
+  frequency: ScheduleFrequency;
+  dayOfWeek: number;
+  timeOfDay: string;
+  enabled: boolean;
+  headless: boolean;
+  lastRunAt: string | null;
+  nextRunAt: string;
+  lastTaskId: string | null;
+  createdAt: string;
+}
+
+export interface CreateSchedulePayload {
+  name: string;
+  instruction: string;
+  preferences?: TaskPreferences;
+  frequency: ScheduleFrequency;
+  dayOfWeek: number;
+  timeOfDay: string;
+  headless?: boolean;
+}
+
+export interface SchedulesResponse {
+  success: boolean;
+  count: number;
+  jobs: ScheduledJob[];
+}
+
+export interface CreateScheduleResponse {
+  success: boolean;
+  message: string;
+  job: ScheduledJob;
+}
+
+export interface ScheduleRunResponse {
+  success: boolean;
+  message: string;
+  job: ScheduledJob;
+  task: Task;
 }

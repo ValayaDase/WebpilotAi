@@ -93,6 +93,29 @@ export const TaskPlanSchema = z.object({
     .describe("Condition that confirms the overall task is complete."),
 });
 
+export const FormFieldInputSchema = z.object({
+  target: z
+    .string()
+    .min(1)
+    .describe("Exact target element ref from the snapshot (e.g. e12) or selector."),
+  name: z
+    .string()
+    .min(1)
+    .describe("Human-readable label/name of the form field."),
+  type: z
+    .enum(["textbox", "checkbox", "radio", "combobox", "slider"])
+    .describe("Form control type."),
+  value: z
+    .string()
+    .describe(
+      "Value to fill. For checkbox use 'true'/'false'; for combobox use option text."
+    ),
+  element: z
+    .string()
+    .nullable()
+    .describe("Human-readable element description, or null."),
+});
+
 export const AgentDecisionSchema = z.object({
   thought: z
     .string()
@@ -109,19 +132,24 @@ export const AgentDecisionSchema = z.object({
       "browser_navigate_back",
       "browser_click",
       "browser_type",
+      "browser_fill_form",
       "browser_press_key",
       "browser_select_option",
       "browser_wait_for",
+      "browser_tabs",
     ])
     .nullable()
     .describe("Tool to execute when decisionType is 'act', otherwise null."),
   actionArgs: z
     .object({
-      url: z.string().nullable().describe("Target URL for browser_navigate."),
-      ref: z
+      url: z
         .string()
         .nullable()
-        .describe("Exact element ref from snapshot for click/type/select."),
+        .describe("Target URL for browser_navigate or browser_tabs (action='new')."),
+      target: z
+        .string()
+        .nullable()
+        .describe("Exact element ref from snapshot (e.g. e12) for click/type/select."),
       element: z
         .string()
         .nullable()
@@ -130,7 +158,11 @@ export const AgentDecisionSchema = z.object({
       submit: z
         .boolean()
         .nullable()
-        .describe("Whether to press Enter after typing."),
+        .describe("Whether to press Enter after typing in browser_type."),
+      fields: z
+        .array(FormFieldInputSchema)
+        .nullable()
+        .describe("Array of form fields to fill at once for browser_fill_form."),
       key: z
         .string()
         .nullable()
@@ -143,6 +175,15 @@ export const AgentDecisionSchema = z.object({
         .number()
         .nullable()
         .describe("Seconds to wait for browser_wait_for."),
+      action: z
+        .enum(["list", "new", "close", "select"])
+        .nullable()
+        .describe("Tab operation for browser_tabs."),
+      index: z
+        .number()
+        .int()
+        .nullable()
+        .describe("Tab index for browser_tabs (close/select)."),
     })
     .nullable()
     .describe("Arguments for the chosen tool when decisionType is 'act'."),
@@ -155,7 +196,7 @@ export const AgentDecisionSchema = z.object({
   requiresApproval: z
     .boolean()
     .describe(
-      "True if this action submits a form, logs in, makes a payment, or modifies/deletes account data."
+      "True when about to click checkout, place order, pay, confirm purchase, or submit sensitive irreversible actions."
     ),
 });
 

@@ -274,7 +274,10 @@ async function runWithTaskPersistence(id, runner) {
       return doc.toJSON();
     };
 
-    return runner(doc.toJSON(), persistUpdate);
+    return runner(
+      { ...doc.toJSON(), preferences: doc.preferences ?? {} },
+      persistUpdate
+    );
   }
 
   const task = inMemoryTasks.find((item) => item.id === id);
@@ -657,6 +660,38 @@ export async function resolveTaskApprovalById(req, res, next) {
         ? "Approval granted and execution resumed."
         : "Sensitive action rejected.",
       task: updatedTask,
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
+ * GET /api/tasks/pending-approvals
+ * Returns tasks saved in "pending_form_approval" status for reminders and review.
+ */
+export async function getPendingApprovals(_req, res, next) {
+  try {
+    const statuses = ["pending_form_approval", "awaiting_approval"];
+
+    if (isDatabaseConnected()) {
+      const docs = await Task.find({ status: { $in: statuses } })
+        .sort({ updatedAt: -1 })
+        .exec();
+      const tasks = docs.map((doc) => doc.toJSON());
+
+      return res.status(200).json({
+        success: true,
+        count: tasks.length,
+        tasks,
+      });
+    }
+
+    const tasks = inMemoryTasks.filter((item) => statuses.includes(item.status));
+    return res.status(200).json({
+      success: true,
+      count: tasks.length,
+      tasks,
     });
   } catch (error) {
     return next(error);

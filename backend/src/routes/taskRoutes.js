@@ -4,6 +4,7 @@ import {
   automateBrowserTask,
   createTask,
   extractTaskData,
+  getPendingApprovals,
   getPlaywrightTools,
   getTasks,
   planTaskInstruction,
@@ -28,6 +29,7 @@ router.get("/playwright-tools", getPlaywrightTools);
 router.post("/test-playwright", testPlaywrightConnection);
 router.post("/automate", automateBrowserTask);
 router.post("/extract", extractTaskData);
+router.get("/pending-approvals", getPendingApprovals);
 router.get("/:id", getTaskById);
 router.post("/:id/orchestrate", orchestrateTaskById);
 router.post("/:id/execute", executeTaskById);

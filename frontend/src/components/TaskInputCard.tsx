@@ -5,6 +5,7 @@ import {
   AlertCircle,
   ArrowUpRight,
   CheckCircle2,
+  KeyRound,
   Loader2,
   Send,
   Sparkles,
@@ -12,9 +13,9 @@ import {
 import type { CreateTaskPayload } from "@/types/task";
 
 const EXAMPLE_SUGGESTIONS = [
+  "Open 3 supplier sites with my test account, compare listings, fill the cart on the best one, and stop at checkout for my approval.",
   "Find React developer internships in Mumbai.",
   "Research the top 5 AI conferences in India.",
-  "Compare information from multiple websites.",
   "Extract structured information from a webpage.",
 ];
 
@@ -30,6 +31,9 @@ interface FeedbackState {
 export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
   const [instruction, setInstruction] = useState("");
   const [maxResults, setMaxResults] = useState<number>(10);
+  const [showTestAccount, setShowTestAccount] = useState(false);
+  const [testUsername, setTestUsername] = useState("");
+  const [testPassword, setTestPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -57,16 +61,32 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
     setFeedback(null);
 
     try {
+      const hasAccount =
+        testUsername.trim().length > 0 || testPassword.length > 0;
+
       await onSubmitTask({
         instruction: trimmed,
         preferences: {
           maxResults,
+          ...(hasAccount
+            ? {
+                allowTestAccountLogin: true,
+                testAccount: {
+                  username: testUsername.trim(),
+                  password: testPassword,
+                },
+              }
+            : {}),
         },
       });
       setInstruction("");
+      setTestUsername("");
+      setTestPassword("");
+      setShowTestAccount(false);
       setFeedback({
         type: "success",
-        message: "Task submitted and queued as pending.",
+        message:
+          "Task submitted as pending. Click Plan or Run in Recent Tasks to start the agent.",
       });
     } catch (error) {
       setFeedback({
@@ -142,30 +162,68 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
           </div>
         )}
 
-        <div className="flex flex-col gap-4 border-t border-[#E8DED3] pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-[#81746A]">
-            Tasks are queued with status{" "}
-            <span className="font-mono text-[#493629]">pending</span> for
-            future agent execution.
-          </p>
+        <div className="space-y-3 border-t border-[#E8DED3] pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setShowTestAccount((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E8DED3] bg-[#FAF8F5] px-3 py-1.5 text-xs font-medium text-[#493629] transition-colors hover:border-[#C4A484] hover:bg-[#F1EBE4]"
+            >
+              <KeyRound className="h-3.5 w-3.5 text-[#967354]" />
+              <span>
+                {showTestAccount
+                  ? "Hide Test Account"
+                  : "Optional: Add Test Account Credentials"}
+              </span>
+            </button>
 
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#493629] px-5 py-2.5 text-sm font-medium text-[#FAF8F5] shadow-xs transition-colors hover:bg-[#2B211B] disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {isSubmitting ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Submitting...</span>
-              </>
-            ) : (
-              <>
-                <Send className="h-4 w-4" />
-                <span>Submit Task</span>
-              </>
-            )}
-          </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#493629] px-5 py-2.5 text-sm font-medium text-[#FAF8F5] shadow-xs transition-colors hover:bg-[#2B211B] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Submitting...</span>
+                </>
+              ) : (
+                <>
+                  <Send className="h-4 w-4" />
+                  <span>Submit Task</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {showTestAccount && (
+            <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#E8DED3] bg-[#FAF8F5] p-3.5 sm:grid-cols-2">
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-[#493629]">
+                  Test Account Username / Email
+                </span>
+                <input
+                  type="text"
+                  value={testUsername}
+                  onChange={(e) => setTestUsername(e.target.value)}
+                  placeholder="buyer-test@example.com"
+                  className="w-full rounded-lg border border-[#E8DED3] bg-white px-3 py-2 text-xs text-[#30251F] outline-none focus:border-[#967354]"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-[#493629]">
+                  Test Account Password (masked in logs)
+                </span>
+                <input
+                  type="password"
+                  value={testPassword}
+                  onChange={(e) => setTestPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full rounded-lg border border-[#E8DED3] bg-white px-3 py-2 text-xs text-[#30251F] outline-none focus:border-[#967354]"
+                />
+              </label>
+            </div>
+          )}
         </div>
       </form>
 

@@ -5,15 +5,54 @@ import { assessActionRisk } from "./approvalService.js";
 
 const DECIDE_SYSTEM_PROMPT = `
 You are the decision engine of WebPilot AI inside an Observe -> Decide -> Act -> Verify browser loop.
+You work the web the way a human does: navigating sites, comparing listings across tabs, filling multi-field forms, filling carts, and stopping right before final checkout/payment for human approval.
 
 Rules:
 - Base every decision strictly on the latest Observed Page State and Action History.
 - Use "browser_navigate" first if no useful page is loaded yet.
-- For "browser_click" or "browser_type", pass exact "ref" and "element" from the current snapshot.
+- For multi-site tasks (e.g., comparing 3 supplier sites), use "browser_tabs" (action: "new" / "select" / "list") or navigate across sites, record findings, and return to the best supplier to fill the cart.
+- Use "browser_fill_form" to fill multiple form inputs/dropdowns/checkboxes in one step (e.g., login forms, shipping/order forms, search filters), or "browser_type" for a single input field.
+- Always pass the exact element "target" (the [ref=eXX] value from the latest snapshot, e.g. "e12") for click, type, select, and fill_form fields.
 - Set unused fields in actionArgs to null.
-- When you have observed enough information to satisfy the goal, return decisionType: "complete" with a clear finalSummary.
-- If blocked by login, CAPTCHA, or repeated failures, return decisionType: "cannot_complete" with the reason in finalSummary.
+- When you reach checkout / payment / order placement, flag requiresApproval: true on the checkout click/submit action so the human can approve it.
+- When you have observed enough information to satisfy the goal (without checkout), return decisionType: "complete" with a clear comparison and finalSummary.
+- If blocked by CAPTCHA or missing credentials, return decisionType: "cannot_complete" with the reason in finalSummary.
 `.trim();
+
+function collectSecrets(preferences = {}) {
+  const secrets = [];
+  const testAccount = preferences?.testAccount;
+  if (testAccount && typeof testAccount === "object") {
+    if (typeof testAccount.password === "string" && testAccount.password) {
+      secrets.push(testAccount.password);
+    }
+  }
+  return secrets;
+}
+
+function maskSecretsInValue(value, secrets) {
+  if (!secrets.length) {
+    return value;
+  }
+  if (typeof value === "string") {
+    let masked = value;
+    for (const secret of secrets) {
+      masked = masked.split(secret).join("***");
+    }
+    return masked;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => maskSecretsInValue(item, secrets));
+  }
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = maskSecretsInValue(v, secrets);
+    }
+    return out;
+  }
+  return value;
+}
 
 function parsePageMeta(rawOutput) {
   const urlMatch = rawOutput.match(/Page URL:\s*(.+)/);
@@ -46,8 +85,23 @@ async function observeBrowserState(mcpClient) {
  * 2. DECIDE: Asks Gemini for the next structured browser action.
  */
 async function decideNextAction(taskContext, observation, history) {
+  const safePreferences = { ...(taskContext.preferences ?? {}) };
+  if (
+    safePreferences.testAccount &&
+    typeof safePreferences.testAccount === "object"
+  ) {
+    const acct = safePreferences.testAccount;
+    safePreferences.testAccount = {
+      username: acct.username || "",
+      passwordHint: acct.password
+        ? `Available in environment/secret placeholder "{{TEST_PASSWORD}}"`
+        : "Not provided",
+    };
+  }
+
   const prompt = `
 Task Instruction: "${taskContext.instruction}"
+User Preferences: ${JSON.stringify(safePreferences)}
 Task Understanding: ${JSON.stringify(taskContext.understanding ?? null)}
 Execution Plan: ${JSON.stringify(taskContext.plan ?? null)}
 
@@ -70,10 +124,34 @@ Decide the single next action (or complete if the goal is satisfied).
   return data;
 }
 
+function resolveSecretPlaceholders(value, testAccount) {
+  const password =
+    testAccount && typeof testAccount === "object"
+      ? testAccount.password ?? ""
+      : "";
+  if (!password) {
+    return value;
+  }
+  if (typeof value === "string") {
+    return value.replaceAll("{{TEST_PASSWORD}}", password);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => resolveSecretPlaceholders(item, testAccount));
+  }
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = resolveSecretPlaceholders(v, testAccount);
+    }
+    return out;
+  }
+  return value;
+}
+
 /**
  * 3. ACT: Executes the chosen Playwright MCP tool with non-null arguments.
  */
-async function executeBrowserAction(mcpClient, decision) {
+async function executeBrowserAction(mcpClient, decision, taskContext = {}) {
   const toolName = decision.toolName;
   if (!toolName) {
     throw new Error("Decision type 'act' requires a valid toolName.");
@@ -88,7 +166,28 @@ async function executeBrowserAction(mcpClient, decision) {
     }
   }
 
-  const toolResult = await mcpClient.callTool(toolName, cleanArgs);
+  // Clean nullable fields inside browser_fill_form items
+  if (toolName === "browser_fill_form" && Array.isArray(cleanArgs.fields)) {
+    cleanArgs.fields = cleanArgs.fields.map((field) => {
+      const cleanedField = {
+        target: field.target,
+        name: field.name,
+        type: field.type,
+        value: field.value,
+      };
+      if (field.element) {
+        cleanedField.element = field.element;
+      }
+      return cleanedField;
+    });
+  }
+
+  const resolvedArgs = resolveSecretPlaceholders(
+    cleanArgs,
+    taskContext.preferences?.testAccount
+  );
+
+  const toolResult = await mcpClient.callTool(toolName, resolvedArgs);
   return { toolName, cleanArgs, toolResult };
 }
 
@@ -120,14 +219,33 @@ function verifyActionOutcome(beforeObs, afterObs, actionOutcome) {
   };
 }
 
+function extractFilledFieldsPreview(cycles = []) {
+  const filled = [];
+  for (const cycle of cycles) {
+    if (
+      cycle?.action?.tool === "browser_fill_form" &&
+      Array.isArray(cycle?.action?.args?.fields)
+    ) {
+      for (const field of cycle.action.args.fields) {
+        filled.push({
+          name: field.name,
+          value: field.value,
+        });
+      }
+    }
+  }
+  return filled;
+}
+
 /**
  * Runs the full Observe -> Decide -> Act -> Verify loop for a task.
  */
 export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
   const headless = options.headless ?? false;
-  const maxCycles = options.maxCycles ?? 6;
+  const maxCycles = options.maxCycles ?? 15;
   const maxConsecutiveFailures = options.maxConsecutiveFailures ?? 3;
   const onCycleLog = options.onCycleLog;
+  const secrets = collectSecrets(taskContext.preferences ?? {});
   let approvedActionRemaining = options.approvedAction ?? null;
 
   let mcpClient = null;
@@ -187,30 +305,44 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
         };
       }
 
-      // Check Human Approval gate before executing sensitive actions
+      // Check Human Approval gate before executing sensitive actions (form submit / checkout)
       if (!isPreApproved) {
-        const risk = assessActionRisk(decision);
+        const risk = assessActionRisk(decision, taskContext);
         if (risk.requiresApproval) {
+          const maskedArgs = maskSecretsInValue(
+            decision.actionArgs ?? {},
+            secrets
+          );
+          const reminderIntervalMinutes =
+            typeof taskContext.preferences?.reminderMinutes === "number" &&
+            taskContext.preferences.reminderMinutes > 0
+              ? taskContext.preferences.reminderMinutes
+              : 15;
+
           const pendingApproval = {
             action: {
               tool: decision.toolName,
-              args: decision.actionArgs ?? {},
+              args: maskedArgs,
             },
+            filledFieldsPreview: extractFilledFieldsPreview(cycles),
             reason: risk.reason,
             thought: decision.thought,
             decision: "pending",
+            reminderCount: 0,
+            lastReminderAt: null,
+            reminderIntervalMinutes,
             requestedAt: new Date().toISOString(),
             resolvedAt: null,
           };
 
           if (onCycleLog) {
             await onCycleLog(
-              `Cycle ${cycle}: Paused for human approval - ${risk.reason}`
+              `Cycle ${cycle}: Paused as pending_form_approval - ${risk.reason}`
             );
           }
 
           return {
-            status: "awaiting_approval",
+            status: "pending_form_approval",
             summary: risk.reason,
             pendingApproval,
             totalCycles: cycle - 1,
@@ -225,7 +357,11 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
       let actionOutcome;
       let actionError = null;
       try {
-        actionOutcome = await executeBrowserAction(mcpClient, decision);
+        actionOutcome = await executeBrowserAction(
+          mcpClient,
+          decision,
+          taskContext
+        );
       } catch (err) {
         actionError = err instanceof Error ? err.message : "Action threw an error.";
         actionOutcome = {
@@ -266,7 +402,7 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
         thought: decision.thought,
         action: {
           tool: actionOutcome.toolName,
-          args: actionOutcome.cleanArgs,
+          args: maskSecretsInValue(actionOutcome.cleanArgs, secrets),
         },
         verification,
         ...(recoveryHint ? { recoveryHint } : {}),

@@ -5,6 +5,7 @@ export const TASK_STATUSES = [
   "planning",
   "planned",
   "running",
+  "pending_form_approval",
   "awaiting_approval",
   "completed",
   "failed",
@@ -72,11 +73,19 @@ const taskSchema = new mongoose.Schema(
 
 taskSchema.set("toJSON", {
   transform(_doc, ret) {
+    const safePrefs = { ...(ret.preferences ?? {}) };
+    if (safePrefs.testAccount && typeof safePrefs.testAccount === "object") {
+      safePrefs.testAccount = {
+        ...safePrefs.testAccount,
+        password: safePrefs.testAccount.password ? "***" : "",
+      };
+    }
+
     return {
       id: ret.taskId,
       instruction: ret.instruction,
       status: ret.status,
-      preferences: ret.preferences ?? {},
+      preferences: safePrefs,
       understanding: ret.understanding ?? null,
       plan: ret.plan ?? null,
       result: ret.result ?? null,

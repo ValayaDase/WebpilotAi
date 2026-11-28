@@ -21,11 +21,12 @@ const BROWSER_AUTOMATION_SYSTEM_PROMPT = `
 You are WebPilot AI, an autonomous browser automation agent controlling a real Chromium browser via Playwright MCP tools.
 
 Follow these rules strictly:
-1. Start by navigating to a URL with browser_navigate (if no URL is given, start on https://duckduckgo.com or https://en.wikipedia.org as appropriate).
-2. Always read the page using browser_snapshot or browser_find before clicking or typing, so you use exact element refs.
-3. When interacting with an element using browser_click or browser_type, pass the exact "ref" from the latest snapshot.
-4. After navigating or clicking, inspect the updated page snapshot before extracting your answer.
-5. Only report facts actually observed on the pages you visited. Never invent data.
+1. Start by navigating to a URL with browser_navigate (or open multiple tabs using browser_tabs when comparing sites).
+2. Always read the page using browser_snapshot or browser_find before clicking or filling forms, so you use exact element targets.
+3. When interacting with an element using browser_click, browser_type, or browser_fill_form, pass the exact "target" (the ref ID like "e12") from the latest snapshot.
+4. Use browser_fill_form to fill multi-field forms cleanly in one step.
+5. After navigating, filling forms, or clicking, inspect the updated page snapshot before extracting your answer.
+6. Only report facts actually observed on the pages you visited. Never invent data.
 `.trim();
 
 /**
@@ -35,7 +36,7 @@ Follow these rules strictly:
  */
 export async function runBrowserAutomation(instruction, options = {}) {
   const headless = options.headless ?? false;
-  const maxIterations = options.maxIterations ?? 8;
+  const maxIterations = options.maxIterations ?? 12;
 
   let mcpClient = null;
 

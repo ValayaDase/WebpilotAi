@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  CalendarClock,
   Compass,
   FileBarChart2,
   Globe,
@@ -17,6 +18,7 @@ import {
 export type NavItemId =
   | "dashboard"
   | "new-task"
+  | "schedules"
   | "task-history"
   | "browser-activity"
   | "reports"
@@ -31,6 +33,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "new-task", label: "New Task", icon: PlusCircle },
+  { id: "schedules", label: "Weekly Jobs", icon: CalendarClock },
   { id: "task-history", label: "Task History", icon: History },
   { id: "browser-activity", label: "Browser Activity", icon: Globe },
   { id: "reports", label: "Reports", icon: FileBarChart2 },
