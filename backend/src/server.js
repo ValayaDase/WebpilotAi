@@ -8,6 +8,7 @@ import taskRoutes from "./routes/taskRoutes.js";
 import scheduleRoutes from "./routes/scheduleRoutes.js";
 import { startScheduler } from "./services/schedulerService.js";
 import { attachBrowserPreviewWebSocket } from "./services/browserPreviewService.js";
+import { closeParallelResearchPool } from "./services/parallelResearchService.js";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -59,6 +60,12 @@ async function startServer() {
   server.listen(PORT, () => {
     console.log(`[Server] WebPilot backend listening on http://localhost:${PORT}`);
   });
+
+  const shutdown = () => {
+    void closeParallelResearchPool().finally(() => process.exit(0));
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
 }
 
 startServer();

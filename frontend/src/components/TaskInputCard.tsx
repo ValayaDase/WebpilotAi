@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useCallback,
   useEffect,
   useRef,
@@ -20,6 +21,12 @@ import {
   Sparkles,
   UserRound,
 } from "lucide-react";
+import { GlassAlert } from "@/components/glassyui/glass-alert";
+import { GlassButton } from "@/components/glassyui/glass-button";
+import { GlassInput } from "@/components/glassyui/glass-input";
+import { GlassKbd } from "@/components/glassyui/glass-kbd";
+import { GlassPanel } from "@/components/glassyui/glass-panel";
+import { GlassTextarea } from "@/components/glassyui/glass-textarea";
 import { interpretVoiceInput } from "@/lib/api";
 import type {
   CreateTaskPayload,
@@ -139,7 +146,9 @@ function formatVoiceError(err: unknown): string {
   return msg || "Voice input encountered an error.";
 }
 
-export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
+export const TaskInputCard = memo(function TaskInputCard({
+  onSubmitTask,
+}: TaskInputCardProps) {
   const [instruction, setInstruction] = useState("");
   const [maxResults, setMaxResults] = useState<number>(10);
   const [showTestAccount, setShowTestAccount] = useState(false);
@@ -169,6 +178,7 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
   const audioChunksRef = useRef<Blob[]>([]);
   const transcriptAccRef = useRef<string>("");
   const isListeningRef = useRef<boolean>(false);
+  const submitLockRef = useRef<boolean>(false);
 
   const cleanupMediaTracks = useCallback(() => {
     if (mediaStreamRef.current) {
@@ -441,12 +451,16 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitLockRef.current || isSubmitting) {
+      return;
+    }
+
     const trimmed = instruction.trim();
 
     if (!trimmed) {
       setFeedback({
         type: "error",
-        message: "Please enter an instruction before submitting a task.",
+        message: "Please enter an instruction before starting a task.",
       });
       textareaRef.current?.focus();
       return;
@@ -456,11 +470,12 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
       stopVoiceCapture();
     }
 
+    submitLockRef.current = true;
     setIsSubmitting(true);
     setFeedback(null);
 
     try {
-      // Re-interpret edited text automatically if user modified a voice transcription before clicking Submit
+      // Re-interpret edited text automatically if user modified a voice transcription before clicking Submit & Run
       let effectiveVoiceMeta = voiceMeta;
       if (
         voiceMeta &&
@@ -526,8 +541,7 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
       setShowTestAccount(false);
       setFeedback({
         type: "success",
-        message:
-          "Task submitted as pending. Click Plan or Run Browser in Recent Tasks to start the agent.",
+        message: "Task started! Tracking live execution in Active Task below.",
       });
     } catch (error) {
       setFeedback({
@@ -535,28 +549,32 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
         message:
           error instanceof Error
             ? error.message
-            : "Failed to submit task. Please try again.",
+            : "Failed to submit and run task. Please try again.",
       });
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   };
 
   return (
-    <section
+    <GlassPanel
+      variant="panel"
+      preset="standard"
+      lens={false}
       aria-label="New task instruction"
-      className="rounded-2xl border border-[#E8DED3] bg-white p-5 shadow-sm sm:p-6"
+      className="rounded-2xl border border-white/22 bg-[#160A07]/46 p-4 text-[#FAF5F0] shadow-[0_22px_50px_-14px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.28)] backdrop-blur-md sm:p-6"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-[#967354]">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>New Instruction</span>
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#F4D6BC]">
+            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+            <span>Task Composer</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Voice Language Selector & Mic Button (Ctrl+Shift+V) */}
-            <div className="inline-flex items-center overflow-hidden rounded-lg border border-[#E8DED3] bg-[#FAF8F5]">
+            <div className="inline-flex items-center overflow-hidden rounded-xl border border-white/22 bg-white/[0.09] shadow-2xs">
               <select
                 aria-label="Voice language"
                 value={voiceLangHint}
@@ -568,7 +586,7 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
                   voiceStatus === "listening" ||
                   voiceStatus === "interpreting"
                 }
-                className="border-r border-[#E8DED3] bg-transparent px-2 py-1 text-[11px] font-medium text-[#493629] outline-none"
+                className="border-r border-white/18 bg-transparent px-2.5 py-1.5 text-[11px] font-semibold text-[#FAF5F0] outline-none"
                 title="Voice input language (Marathi, Hindi, English, or Auto)"
               >
                 <option value="auto">Auto (MR/HI/EN)</option>
@@ -591,10 +609,10 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
                     : "Start voice input (Ctrl+Shift+V)"
                 }
                 title="Voice Input — Marathi / Hindi / English (Ctrl+Shift+V)"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-60 ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-60 ${
                   voiceStatus === "listening"
                     ? "bg-red-600 text-white hover:bg-red-700"
-                    : "text-[#493629] hover:bg-[#F1EBE4]"
+                    : "text-[#FAF5F0] hover:bg-white/[0.14]"
                 }`}
               >
                 {voiceStatus === "listening" ? (
@@ -614,23 +632,23 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
                   </>
                 ) : (
                   <>
-                    <Mic className="h-3.5 w-3.5 text-[#967354]" />
+                    <Mic className="h-3.5 w-3.5 text-amber-300" />
                     <span>Voice</span>
-                    <kbd className="hidden rounded border border-[#E8DED3] bg-white px-1 py-0.2 font-mono text-[10px] text-[#81746A] sm:inline">
+                    <GlassKbd className="hidden border-white/25 bg-white/[0.12] text-[10px] font-semibold text-[#FAF5F0] sm:inline-flex">
                       Ctrl+Shift+V
-                    </kbd>
+                    </GlassKbd>
                   </>
                 )}
               </button>
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-[#81746A]">
+            <label className="flex items-center gap-2 text-xs font-medium text-[#E8D5C4]">
               <span>Max results</span>
               <select
                 value={maxResults}
                 onChange={(e) => setMaxResults(Number(e.target.value))}
                 disabled={isSubmitting}
-                className="rounded-lg border border-[#E8DED3] bg-[#FAF8F5] px-2.5 py-1 text-xs font-medium text-[#30251F] outline-none transition-colors focus:border-[#967354]"
+                className="rounded-lg border border-white/22 bg-black/35 px-2.5 py-1 text-xs font-semibold text-[#FAF5F0] outline-none transition-colors focus:border-amber-400"
               >
                 <option value={5}>5</option>
                 <option value={10}>10</option>
@@ -641,9 +659,11 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
           </div>
         </div>
 
-        <textarea
+        <GlassTextarea
           ref={textareaRef}
-          rows={4}
+          rows={3}
+          autoResize
+          maxRows={9}
           value={instruction}
           onChange={(e) => {
             setInstruction(e.target.value);
@@ -653,51 +673,49 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
           }}
           disabled={isSubmitting}
           placeholder="What would you like WebPilot to do? (Type or press Ctrl+Shift+V to speak in Marathi, Hindi, or English)"
-          className="w-full resize-y rounded-xl border border-[#E8DED3] bg-[#FAF8F5] px-4 py-3.5 text-sm leading-relaxed text-[#30251F] placeholder:text-[#81746A] outline-none transition-colors focus:border-[#967354] focus:bg-white disabled:cursor-not-allowed disabled:opacity-60 sm:text-base"
+          className="rounded-xl border border-white/22 bg-black/35 px-4 py-3 text-sm leading-relaxed text-[#FAF5F0] placeholder:text-[#DEC8B4]/65 focus:border-amber-400/70 focus:bg-black/45 sm:text-base"
         />
 
         {/* Voice Status / Live Transcription / Language Detection Banner */}
         {(voiceStatus === "listening" ||
           voiceStatus === "interpreting" ||
           voiceStatus === "requesting_permission") && (
-          <div
+          <GlassAlert
             role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950"
+            tone="warning"
+            className="rounded-xl border border-amber-400/45 bg-amber-950/60 text-xs font-medium text-amber-100"
+            title={
+              voiceStatus === "requesting_permission"
+                ? "Requesting microphone access..."
+                : voiceStatus === "interpreting"
+                ? "Transcribing speech & converting meaning for agent planning..."
+                : "Listening... Speak naturally in Marathi, Hindi, or English. Press Ctrl+Shift+V or Stop Mic when finished."
+            }
           >
-            <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-red-600 animate-ping" />
-              <span className="font-medium">
-                {voiceStatus === "requesting_permission"
-                  ? "Requesting microphone access..."
-                  : voiceStatus === "interpreting"
-                  ? "Transcribing speech & converting meaning for agent planning..."
-                  : "Listening... Speak naturally in Marathi, Hindi, or English. Press Ctrl+Shift+V or Stop Mic when finished."}
-              </span>
-            </div>
-            {interimTranscript && (
-              <span className="w-full truncate font-mono text-[11px] text-[#493629]">
+            {interimTranscript ? (
+              <span className="mt-1 block font-mono text-[11px] text-amber-50">
                 &ldquo;{interimTranscript}&rdquo;
               </span>
-            )}
-          </div>
+            ) : null}
+          </GlassAlert>
         )}
 
         {voiceMeta && voiceStatus === "ready" && (
-          <div className="rounded-xl border border-[#E8DED3] bg-[#FAF8F5] px-3.5 py-2.5 text-xs text-[#30251F]">
+          <div className="rounded-xl border border-white/20 bg-white/[0.08] px-3.5 py-2.5 text-xs text-[#FAF5F0]">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[#493629]">
-                <Languages className="h-3.5 w-3.5 text-[#967354]" />
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#FAF5F0]">
+                <Languages className="h-3.5 w-3.5 text-amber-300" />
                 <span>
                   Detected: <strong>{voiceMeta.detectedLanguage}</strong>
                 </span>
               </span>
-              <span className="text-[11px] text-[#81746A]">
-                Review/edit above, then click Submit Task
+              <span className="text-[11px] font-medium text-[#DFCBB8]">
+                Review/edit above, then click Submit &amp; Run
               </span>
             </div>
-            <p className="mt-1 text-[11px] text-[#81746A]">
+            <p className="mt-1 text-[11px] text-[#DFCBB8]">
               Internal English intent:{" "}
-              <span className="font-medium text-[#30251F]">
+              <span className="font-semibold text-[#FAF5F0]">
                 {voiceMeta.englishInstruction}
               </span>
             </p>
@@ -707,9 +725,9 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
         {voiceError && (
           <div
             role="alert"
-            className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50/80 px-3.5 py-2.5 text-xs text-red-900"
+            className="flex items-center gap-2 rounded-xl border border-red-400/45 bg-red-950/60 px-3.5 py-2.5 text-xs font-medium text-red-100"
           >
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-700" />
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-300" />
             <span>{voiceError}</span>
           </div>
         )}
@@ -717,173 +735,162 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
         {feedback && (
           <div
             role="status"
-            className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm ${
+            className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium sm:text-sm ${
               feedback.type === "success"
-                ? "border-emerald-200 bg-emerald-50/70 text-emerald-900"
-                : "border-red-200 bg-red-50/70 text-red-900"
+                ? "border-emerald-400/45 bg-emerald-950/60 text-emerald-100"
+                : "border-red-400/45 bg-red-950/60 text-red-100"
             }`}
           >
             {feedback.type === "success" ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
             ) : (
-              <AlertCircle className="h-4 w-4 shrink-0 text-red-700" />
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-300" />
             )}
             <span>{feedback.message}</span>
           </div>
         )}
 
-        <div className="space-y-3 border-t border-[#E8DED3] pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-3 border-t border-white/15 pt-3.5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-2">
-              <button
+              <GlassButton
                 type="button"
+                size="sm"
+                variant="soft"
+                lens={false}
                 onClick={() => setShowTestAccount((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E8DED3] bg-[#FAF8F5] px-3 py-1.5 text-xs font-medium text-[#493629] transition-colors hover:border-[#C4A484] hover:bg-[#F1EBE4]"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/22 bg-white/[0.1] px-3 py-1.5 text-xs font-medium !text-[#FAF5F0]"
               >
-                <KeyRound className="h-3.5 w-3.5 text-[#967354]" />
+                <KeyRound className="h-3.5 w-3.5 text-amber-300" />
                 <span>
                   {showTestAccount
                     ? "Hide Test Account"
                     : "Optional: Add Test Account Credentials"}
                 </span>
-              </button>
+              </GlassButton>
 
-              <button
+              <GlassButton
                 type="button"
+                size="sm"
+                variant="soft"
+                lens={false}
                 onClick={() => setShowUserProfile((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E8DED3] bg-[#FAF8F5] px-3 py-1.5 text-xs font-medium text-[#493629] transition-colors hover:border-[#C4A484] hover:bg-[#F1EBE4]"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/22 bg-white/[0.1] px-3 py-1.5 text-xs font-medium !text-[#FAF5F0]"
               >
-                <UserRound className="h-3.5 w-3.5 text-[#967354]" />
+                <UserRound className="h-3.5 w-3.5 text-amber-300" />
                 <span>
                   {showUserProfile
                     ? "Hide Form Profile"
                     : "Optional: Applicant / Form Profile"}
                 </span>
-              </button>
+              </GlassButton>
             </div>
 
-            <button
+            <GlassButton
               type="submit"
+              size="md"
+              variant="prominent"
+              lens={false}
               disabled={isSubmitting || voiceStatus === "interpreting"}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#493629] px-5 py-2.5 text-sm font-medium text-[#FAF8F5] shadow-xs transition-colors hover:bg-[#2B211B] disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-5 py-2.5 text-sm font-semibold text-white sm:w-auto"
             >
               {isSubmitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Submitting...</span>
+                  <span>Starting Agent...</span>
                 </>
               ) : (
                 <>
                   <Send className="h-4 w-4" />
-                  <span>Submit Task</span>
+                  <span>Submit &amp; Run</span>
                 </>
               )}
-            </button>
+            </GlassButton>
           </div>
 
           {showTestAccount && (
-            <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#E8DED3] bg-[#FAF8F5] p-3.5 sm:grid-cols-2">
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-[#493629]">
-                  Test Account Username / Email
-                </span>
-                <input
-                  type="text"
-                  value={testUsername}
-                  onChange={(e) => setTestUsername(e.target.value)}
-                  placeholder="buyer-test@example.com"
-                  className="w-full rounded-lg border border-[#E8DED3] bg-white px-3 py-2 text-xs text-[#30251F] outline-none focus:border-[#967354]"
-                />
-              </label>
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-[#493629]">
-                  Test Account Password (masked in logs)
-                </span>
-                <input
-                  type="password"
-                  value={testPassword}
-                  onChange={(e) => setTestPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full rounded-lg border border-[#E8DED3] bg-white px-3 py-2 text-xs text-[#30251F] outline-none focus:border-[#967354]"
-                />
-              </label>
+            <div className="grid grid-cols-1 gap-3 rounded-xl border border-white/18 bg-black/25 p-3.5 sm:grid-cols-2">
+              <GlassInput
+                label="Test Account Username / Email"
+                type="text"
+                value={testUsername}
+                onChange={(e) => setTestUsername(e.target.value)}
+                placeholder="buyer-test@example.com"
+                className="rounded-lg border-white/22 bg-black/40 px-3 py-2 text-xs text-[#FAF5F0]"
+              />
+              <GlassInput
+                label="Test Account Password (masked in logs)"
+                type="password"
+                value={testPassword}
+                onChange={(e) => setTestPassword(e.target.value)}
+                placeholder="••••••••"
+                className="rounded-lg border-white/22 bg-black/40 px-3 py-2 text-xs text-[#FAF5F0]"
+              />
             </div>
           )}
 
           {showUserProfile && (
-            <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#E8DED3] bg-[#FAF8F5] p-3.5 sm:grid-cols-2">
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-[#493629]">Full Name</span>
-                <input
-                  type="text"
-                  value={profileFullName}
-                  onChange={(e) => setProfileFullName(e.target.value)}
-                  placeholder="e.g. Aarav Sharma"
-                  className="w-full rounded-lg border border-[#E8DED3] bg-white px-3 py-2 text-xs text-[#30251F] outline-none focus:border-[#967354]"
-                />
-              </label>
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-[#493629]">Email</span>
-                <input
-                  type="email"
-                  value={profileEmail}
-                  onChange={(e) => setProfileEmail(e.target.value)}
-                  placeholder="e.g. aarav@example.com"
-                  className="w-full rounded-lg border border-[#E8DED3] bg-white px-3 py-2 text-xs text-[#30251F] outline-none focus:border-[#967354]"
-                />
-              </label>
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-[#493629]">Phone</span>
-                <input
-                  type="tel"
-                  value={profilePhone}
-                  onChange={(e) => setProfilePhone(e.target.value)}
-                  placeholder="e.g. +91-98XXXXXXXX"
-                  className="w-full rounded-lg border border-[#E8DED3] bg-white px-3 py-2 text-xs text-[#30251F] outline-none focus:border-[#967354]"
-                />
-              </label>
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-[#493629]">Location</span>
-                <input
-                  type="text"
-                  value={profileLocation}
-                  onChange={(e) => setProfileLocation(e.target.value)}
-                  placeholder="e.g. Pune / Mumbai / Remote"
-                  className="w-full rounded-lg border border-[#E8DED3] bg-white px-3 py-2 text-xs text-[#30251F] outline-none focus:border-[#967354]"
-                />
-              </label>
-              <label className="space-y-1 text-xs sm:col-span-2">
-                <span className="font-medium text-[#493629]">
-                  Portfolio / LinkedIn / Resume URL
-                </span>
-                <input
+            <div className="grid grid-cols-1 gap-3 rounded-xl border border-white/18 bg-black/25 p-3.5 sm:grid-cols-2">
+              <GlassInput
+                label="Full Name"
+                type="text"
+                value={profileFullName}
+                onChange={(e) => setProfileFullName(e.target.value)}
+                placeholder="e.g. Aarav Sharma"
+                className="rounded-lg border-white/22 bg-black/40 px-3 py-2 text-xs text-[#FAF5F0]"
+              />
+              <GlassInput
+                label="Email"
+                type="email"
+                value={profileEmail}
+                onChange={(e) => setProfileEmail(e.target.value)}
+                placeholder="e.g. aarav@example.com"
+                className="rounded-lg border-white/22 bg-black/40 px-3 py-2 text-xs text-[#FAF5F0]"
+              />
+              <GlassInput
+                label="Phone"
+                type="tel"
+                value={profilePhone}
+                onChange={(e) => setProfilePhone(e.target.value)}
+                placeholder="e.g. +91-98XXXXXXXX"
+                className="rounded-lg border-white/22 bg-black/40 px-3 py-2 text-xs text-[#FAF5F0]"
+              />
+              <GlassInput
+                label="Location"
+                type="text"
+                value={profileLocation}
+                onChange={(e) => setProfileLocation(e.target.value)}
+                placeholder="e.g. Pune / Mumbai / Remote"
+                className="rounded-lg border-white/22 bg-black/40 px-3 py-2 text-xs text-[#FAF5F0]"
+              />
+              <div className="sm:col-span-2">
+                <GlassInput
+                  label="Portfolio / LinkedIn / Resume URL"
                   type="url"
                   value={profileResumeUrl}
                   onChange={(e) => setProfileResumeUrl(e.target.value)}
                   placeholder="https://github.com/username or portfolio link"
-                  className="w-full rounded-lg border border-[#E8DED3] bg-white px-3 py-2 text-xs text-[#30251F] outline-none focus:border-[#967354]"
+                  className="rounded-lg border-white/22 bg-black/40 px-3 py-2 text-xs text-[#FAF5F0]"
                 />
-              </label>
-              <label className="space-y-1 text-xs sm:col-span-2">
-                <span className="font-medium text-[#493629]">
-                  Skills / Experience / Cover Note
-                </span>
-                <textarea
+              </div>
+              <div className="sm:col-span-2">
+                <GlassTextarea
+                  label="Skills / Experience / Cover Note"
                   rows={2}
                   value={profileSummary}
                   onChange={(e) => setProfileSummary(e.target.value)}
                   placeholder="Key skills, availability, graduation year, or note for forms"
-                  className="w-full rounded-lg border border-[#E8DED3] bg-white px-3 py-2 text-xs text-[#30251F] outline-none focus:border-[#967354]"
+                  className="rounded-lg border-white/22 bg-black/40 px-3 py-2 text-xs text-[#FAF5F0]"
                 />
-              </label>
+              </div>
             </div>
           )}
         </div>
       </form>
 
       {/* Example Suggestions */}
-      <div className="mt-5 border-t border-[#E8DED3] pt-4">
-        <p className="mb-2.5 text-xs font-medium text-[#81746A]">
+      <div className="mt-4 border-t border-white/15 pt-3.5">
+        <p className="mb-2 text-xs font-semibold text-[#DFCBB8]">
           Example task suggestions
         </p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -892,15 +899,15 @@ export function TaskInputCard({ onSubmitTask }: TaskInputCardProps) {
               key={suggestion}
               type="button"
               onClick={() => handleSuggestionClick(suggestion)}
-              className="group flex items-center justify-between gap-2 rounded-xl border border-[#E8DED3] bg-[#FAF8F5] px-3.5 py-2.5 text-left text-xs text-[#30251F] transition-colors hover:border-[#C4A484] hover:bg-[#F1EBE4]"
+              className="group flex items-center justify-between gap-2 rounded-xl border border-white/18 bg-white/[0.08] px-3.5 py-2 text-left text-xs font-medium text-[#FAF5F0] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-colors hover:border-amber-400/45 hover:bg-white/[0.15]"
             >
               <span className="line-clamp-1">{suggestion}</span>
-              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#967354] transition-colors group-hover:text-[#493629]" />
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-amber-300 transition-colors group-hover:text-white" />
             </button>
           ))}
         </div>
       </div>
-    </section>
+    </GlassPanel>
   );
-}
+});
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -19,6 +19,9 @@ import {
   getPreviewWebSocketUrl,
   requestPreviewToken,
 } from "@/lib/api";
+import { GlassBadge } from "@/components/glassyui/glass-badge";
+import { GlassButton } from "@/components/glassyui/glass-button";
+import { GlassPanel } from "@/components/glassyui/glass-panel";
 import type {
   BrowserPreviewFrame,
   BrowserPreviewState,
@@ -50,7 +53,7 @@ function isTaskActive(status: Task["status"], isStartingExecution: boolean): boo
   );
 }
 
-export function LiveBrowserPreview({
+export const LiveBrowserPreview = memo(function LiveBrowserPreview({
   task,
   isStartingExecution = false,
   isControlBusy = false,
@@ -348,58 +351,58 @@ export function LiveBrowserPreview({
   > = {
     idle: {
       label: "Idle",
-      className: "border-[#E8DED3] bg-[#FAF8F5] text-[#81746A]",
-      dotClass: "bg-[#C4A484]",
+      className: "border-white/24 bg-white/[0.12] text-[#E5D3C3]",
+      dotClass: "bg-amber-300/75",
     },
     connecting: {
       label: "Connecting",
-      className: "border-[#C4A484] bg-[#FAF8F5] text-[#493629]",
-      dotClass: "bg-amber-500 animate-pulse",
+      className: "border-amber-400/45 bg-amber-500/20 text-amber-100",
+      dotClass: "bg-amber-400 animate-pulse",
     },
     launching: {
       label: "Starting Browser",
-      className: "border-[#C4A484] bg-[#FAF8F5] text-[#493629]",
-      dotClass: "bg-amber-500 animate-pulse",
+      className: "border-amber-400/45 bg-amber-500/20 text-amber-100",
+      dotClass: "bg-amber-400 animate-pulse",
     },
     streaming: {
       label: "Live Stream",
-      className: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      dotClass: "bg-emerald-600 animate-pulse",
+      className: "border-emerald-400/45 bg-emerald-500/20 text-emerald-100",
+      dotClass: "bg-emerald-400 animate-pulse",
     },
     paused: {
       label: "Paused (HITL)",
-      className: "border-orange-300 bg-orange-50 text-orange-900",
-      dotClass: "bg-orange-600",
+      className: "border-orange-400/45 bg-orange-500/20 text-orange-100",
+      dotClass: "bg-orange-400",
     },
     reconnecting: {
       label: "Reconnecting",
-      className: "border-amber-300 bg-amber-50 text-amber-900",
-      dotClass: "bg-amber-600 animate-pulse",
+      className: "border-amber-400/45 bg-amber-500/20 text-amber-100",
+      dotClass: "bg-amber-400 animate-pulse",
     },
     completed: {
       label: "Final State",
-      className: "border-sky-200 bg-sky-50 text-sky-900",
-      dotClass: "bg-sky-600",
+      className: "border-sky-400/40 bg-sky-500/20 text-sky-100",
+      dotClass: "bg-sky-400",
     },
     stopped: {
       label: "Stopped",
-      className: "border-stone-300 bg-stone-100 text-stone-800",
-      dotClass: "bg-stone-600",
+      className: "border-white/25 bg-white/[0.12] text-[#FAF5F0]",
+      dotClass: "bg-stone-300",
     },
     failed: {
       label: "Session Ended",
-      className: "border-red-200 bg-red-50 text-red-900",
-      dotClass: "bg-red-600",
+      className: "border-red-400/40 bg-red-500/20 text-red-100",
+      dotClass: "bg-red-400",
     },
     disconnected: {
       label: "Disconnected",
-      className: "border-red-200 bg-red-50 text-red-900",
-      dotClass: "bg-red-600",
+      className: "border-red-400/40 bg-red-500/20 text-red-100",
+      dotClass: "bg-red-400",
     },
     error: {
       label: "Stream Error",
-      className: "border-red-200 bg-red-50 text-red-900",
-      dotClass: "bg-red-600",
+      className: "border-red-400/40 bg-red-500/20 text-red-100",
+      dotClass: "bg-red-400",
     },
   };
 
@@ -407,8 +410,8 @@ export function LiveBrowserPreview({
     effectiveState === "paused" && isUserPaused
       ? {
           label: "Paused by User",
-          className: "border-amber-300 bg-amber-50 text-amber-950",
-          dotClass: "bg-amber-600",
+          className: "border-amber-400/45 bg-amber-500/20 text-amber-100",
+          dotClass: "bg-amber-400",
         }
       : badgeConfig[effectiveState] ?? badgeConfig.idle;
   const latestLog =
@@ -421,42 +424,57 @@ export function LiveBrowserPreview({
   const isHeightConstrained = vpWidth / vpHeight < 16 / 10;
 
   return (
-    <section
+    <GlassPanel
+      variant="panel"
+      preset="standard"
+      lens={false}
       aria-label="Live browser preview"
-      className="overflow-hidden rounded-2xl border border-[#E8DED3] bg-white shadow-sm"
+      className="overflow-hidden rounded-2xl border border-white/22 bg-[#160A07]/50 p-0 text-[#FAF5F0] shadow-[0_22px_50px_-14px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.26)] backdrop-blur-md"
     >
       {/* Top Browser Chrome Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E8DED3] bg-[#F1EBE4]/70 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/15 bg-white/[0.06] px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex items-center gap-1.5" aria-hidden="true">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#C4A484]" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#D9C7B5]" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#967354]/60" />
+            <span className="h-2.5 w-2.5 rounded-full bg-amber-500/80" />
+            <span className="h-2.5 w-2.5 rounded-full bg-amber-300/60" />
+            <span className="h-2.5 w-2.5 rounded-full bg-white/35" />
           </div>
 
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-semibold text-[#2B211B]">
+              <h3 className="text-sm font-semibold text-[#FAF5F0]">
                 Live Browser Preview
               </h3>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${badge.className}`}
+              <GlassBadge
+                dot
+                tone={
+                  effectiveState === "streaming" || effectiveState === "completed"
+                    ? "green"
+                    : effectiveState === "paused" || effectiveState === "reconnecting"
+                    ? "orange"
+                    : effectiveState === "error" || effectiveState === "disconnected"
+                    ? "red"
+                    : "neutral"
+                }
+                className={`text-[11px] font-semibold ${badge.className}`}
               >
-                <span className={`h-1.5 w-1.5 rounded-full ${badge.dotClass}`} />
                 <span>{badge.label}</span>
-              </span>
+              </GlassBadge>
             </div>
-            <p className="truncate text-xs text-[#81746A]">{task.instruction}</p>
+            <p className="truncate text-xs text-[#DFCBB8]">{task.instruction}</p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {canPause && (
-            <button
+            <GlassButton
               type="button"
+              size="sm"
+              variant="soft"
+              lens={false}
               disabled={controlsDisabled}
               onClick={() => void runHeaderControl("pause", onPauseTask)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-100 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1.5 text-xs font-semibold !text-amber-100"
             >
               {controlAction === "pause" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -464,15 +482,18 @@ export function LiveBrowserPreview({
                 <Pause className="h-3.5 w-3.5" />
               )}
               <span>{controlAction === "pause" ? "Pausing..." : "Pause"}</span>
-            </button>
+            </GlassButton>
           )}
 
           {canResume && (
-            <button
+            <GlassButton
               type="button"
+              size="sm"
+              variant="prominent"
+              lens={false}
               disabled={controlsDisabled}
               onClick={() => void runHeaderControl("resume", onResumeTask)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#493629] px-2.5 py-1.5 text-xs font-medium text-[#FAF8F5] transition-colors hover:bg-[#2B211B] disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-white"
             >
               {controlAction === "resume" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -482,15 +503,18 @@ export function LiveBrowserPreview({
               <span>
                 {controlAction === "resume" ? "Resuming..." : "Resume"}
               </span>
-            </button>
+            </GlassButton>
           )}
 
           {canStop && (
-            <button
+            <GlassButton
               type="button"
+              size="sm"
+              variant="soft"
+              lens={false}
               disabled={controlsDisabled}
               onClick={() => void runHeaderControl("stop", onStopTask)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/45 bg-red-500/20 px-2.5 py-1.5 text-xs font-semibold !text-red-100"
             >
               {controlAction === "stop" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -498,54 +522,60 @@ export function LiveBrowserPreview({
                 <Square className="h-3 w-3 fill-current" />
               )}
               <span>{controlAction === "stop" ? "Stopping..." : "Stop"}</span>
-            </button>
+            </GlassButton>
           )}
 
           {(effectiveState === "disconnected" ||
             effectiveState === "error" ||
             effectiveState === "reconnecting") && (
-            <button
+            <GlassButton
               type="button"
+              size="sm"
+              variant="soft"
+              lens={false}
               onClick={handleManualReconnect}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E8DED3] bg-white px-2.5 py-1.5 text-xs font-medium text-[#493629] transition-colors hover:border-[#C4A484] hover:bg-[#FAF8F5]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/22 bg-white/[0.1] px-2.5 py-1.5 text-xs font-medium !text-[#FAF5F0]"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>Reconnect</span>
-            </button>
+            </GlassButton>
           )}
 
           {onClose && (
-            <button
+            <GlassButton
               type="button"
+              size="sm"
+              variant="ghost"
+              lens={false}
               onClick={onClose}
               aria-label="Hide browser preview"
               title="Hide browser preview"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E8DED3] bg-white text-[#81746A] transition-colors hover:text-[#493629]"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/[0.08] p-0 !text-[#FAF5F0] hover:bg-white/[0.16]"
             >
               <X className="h-4 w-4" />
-            </button>
+            </GlassButton>
           )}
         </div>
       </div>
 
       {/* Address & Metadata Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8DED3] bg-[#FAF8F5] px-4 py-2 text-xs">
-        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-[#E8DED3] bg-white px-3 py-1.5">
-          <Globe className="h-3.5 w-3.5 shrink-0 text-[#967354]" />
-          <span className="truncate font-mono text-[11px] text-[#30251F]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 bg-black/25 px-4 py-2 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-white/18 bg-black/35 px-3 py-1.5">
+          <Globe className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+          <span className="truncate font-mono text-[11px] font-medium text-[#FAF5F0]">
             {pageUrl || "about:blank"}
           </span>
           {pageTitle && (
-            <span className="hidden truncate border-l border-[#E8DED3] pl-2 text-[11px] text-[#81746A] sm:inline">
+            <span className="hidden truncate border-l border-white/15 pl-2 text-[11px] text-[#DFCBB8] sm:inline">
               {pageTitle}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] text-[#81746A]">
+        <div className="flex items-center gap-3 text-[11px] font-medium text-[#DFCBB8]">
           {highlightState && highlightState.highlights.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-950">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+            <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-100">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />
               <span className="max-w-[180px] truncate">
                 {highlightState.highlights[0].label}
               </span>
@@ -561,12 +591,12 @@ export function LiveBrowserPreview({
 
       {/* Control Error Strip */}
       {controlError && (
-        <div className="flex items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-900">
+        <div className="flex items-center justify-between gap-2 border-b border-red-400/35 bg-red-950/60 px-4 py-2 text-xs text-red-100">
           <span>{controlError}</span>
           <button
             type="button"
             onClick={() => setControlError(null)}
-            className="text-red-700 hover:text-red-950"
+            className="text-red-200 hover:text-white"
             aria-label="Dismiss error"
           >
             <X className="h-3.5 w-3.5" />
@@ -576,19 +606,22 @@ export function LiveBrowserPreview({
 
       {/* User Pause Indicator Strip */}
       {isUserPaused && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-950">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/35 bg-amber-950/55 px-4 py-2 text-xs text-amber-100">
           <div className="flex items-center gap-2">
-            <PauseCircle className="h-4 w-4 shrink-0 text-amber-700" />
+            <PauseCircle className="h-4 w-4 shrink-0 text-amber-300" />
             <span>
               Execution paused by user. Your live Playwright browser session is preserved.
             </span>
           </div>
           {onResumeTask && (
-            <button
+            <GlassButton
               type="button"
+              size="sm"
+              variant="prominent"
+              lens={false}
               disabled={controlsDisabled}
               onClick={() => void runHeaderControl("resume", onResumeTask)}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#493629] px-2.5 py-1 text-xs font-medium text-[#FAF8F5] transition-colors hover:bg-[#2B211B] disabled:opacity-60"
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-white"
             >
               {controlAction === "resume" ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -596,15 +629,15 @@ export function LiveBrowserPreview({
                 <Play className="h-3 w-3" />
               )}
               <span>Resume</span>
-            </button>
+            </GlassButton>
           )}
         </div>
       )}
 
       {/* HITL Pause Indicator Strip */}
       {isHitlPaused && (
-        <div className="flex items-center gap-2 border-b border-orange-200 bg-orange-50 px-4 py-2 text-xs text-orange-950">
-          <PauseCircle className="h-4 w-4 shrink-0 text-orange-700" />
+        <div className="flex items-center gap-2 border-b border-orange-400/35 bg-orange-950/55 px-4 py-2 text-xs text-orange-100">
+          <PauseCircle className="h-4 w-4 shrink-0 text-orange-300" />
           <span>
             Browser paused at sensitive action for your approval. Approve or
             reject below to continue in this exact session.
@@ -613,7 +646,7 @@ export function LiveBrowserPreview({
       )}
 
       {/* Viewport */}
-      <div className="relative flex aspect-[16/10] w-full items-center justify-center bg-[#2B211B]/5">
+      <div className="relative flex aspect-[16/10] w-full items-center justify-center bg-black/30">
         {frame ? (
           <div
             className={`relative overflow-hidden bg-white ${
@@ -731,44 +764,46 @@ export function LiveBrowserPreview({
           <div className="flex max-w-md flex-col items-center justify-center gap-3 px-6 text-center">
             {effectiveState === "error" || effectiveState === "disconnected" ? (
               <>
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-red-50 text-red-700">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-red-400/40 bg-red-500/20 text-red-200">
                   <WifiOff className="h-5 w-5" />
                 </div>
-                <p className="text-sm font-medium text-[#2B211B]">
+                <p className="text-sm font-medium text-[#FAF5F0]">
                   {errorMessage || statusMessage}
                 </p>
-                <button
+                <GlassButton
                   type="button"
+                  size="sm"
+                  variant="prominent"
+                  lens={false}
                   onClick={handleManualReconnect}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#493629] px-4 py-2 text-xs font-medium text-[#FAF8F5] transition-colors hover:bg-[#2B211B]"
+                  className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium text-white"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>Retry Stream</span>
-                </button>
+                </GlassButton>
               </>
             ) : effectiveState === "completed" ||
               effectiveState === "stopped" ||
               effectiveState === "failed" ? (
               <>
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#F1EBE4] text-[#493629]">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/20 bg-white/[0.1] text-amber-200">
                   <CheckCircle2 className="h-5 w-5" />
                 </div>
-                <p className="text-sm font-medium text-[#2B211B]">
+                <p className="text-sm font-medium text-[#FAF5F0]">
                   No cached browser frame available for this past run.
                 </p>
-                <p className="text-xs text-[#81746A]">
-                  Click <strong>Run Browser</strong> on a task to stream the live
-                  Chromium viewport.
+                <p className="text-xs text-[#DFCBB8]">
+                  Submit &amp; Run a new task to stream the live Chromium viewport.
                 </p>
               </>
             ) : (
               <>
-                <Loader2 className="h-7 w-7 animate-spin text-[#967354]" />
+                <Loader2 className="h-7 w-7 animate-spin text-amber-300" />
                 <div className="space-y-1">
-                  <p className="text-sm font-medium text-[#2B211B]">
+                  <p className="text-sm font-medium text-[#FAF5F0]">
                     {statusMessage}
                   </p>
-                  <p className="text-xs text-[#81746A]">
+                  <p className="text-xs text-[#DFCBB8]">
                     Connecting directly to the agent&apos;s Chromium session...
                   </p>
                 </div>
@@ -782,25 +817,28 @@ export function LiveBrowserPreview({
           (effectiveState === "reconnecting" ||
             effectiveState === "disconnected" ||
             effectiveState === "error") && (
-            <div className="absolute inset-x-4 bottom-4 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-white/95 px-4 py-2.5 text-xs shadow-md backdrop-blur-xs">
-              <div className="flex items-center gap-2 text-red-900">
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-700" />
+            <div className="absolute inset-x-4 bottom-4 flex items-center justify-between gap-3 rounded-xl border border-red-400/45 bg-[#1B0C08]/92 px-4 py-2.5 text-xs shadow-lg backdrop-blur-md">
+              <div className="flex items-center gap-2 text-red-100">
+                <AlertCircle className="h-4 w-4 shrink-0 text-red-300" />
                 <span>{errorMessage || statusMessage}</span>
               </div>
-              <button
+              <GlassButton
                 type="button"
+                size="sm"
+                variant="prominent"
+                lens={false}
                 onClick={handleManualReconnect}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#493629] px-3 py-1.5 text-xs font-medium text-[#FAF8F5] hover:bg-[#2B211B]"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium text-white"
               >
                 <RefreshCw className="h-3 w-3" />
                 <span>Reconnect</span>
-              </button>
+              </GlassButton>
             </div>
           )}
       </div>
 
       {/* Live Status / Latest Action Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E8DED3] bg-[#FAF8F5] px-4 py-2.5 text-xs text-[#81746A]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 bg-black/25 px-4 py-2.5 text-xs font-medium text-[#DFCBB8]">
         <span className="truncate font-mono text-[11px]">
           {latestLog || statusMessage}
         </span>
@@ -810,7 +848,7 @@ export function LiveBrowserPreview({
           </span>
         )}
       </div>
-    </section>
+    </GlassPanel>
   );
-}
+});
 

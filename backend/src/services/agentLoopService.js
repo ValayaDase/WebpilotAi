@@ -17,9 +17,11 @@ import {
   setPreviewHighlight,
   syncPreviewTarget,
 } from "./browserPreviewService.js";
+import { batchInspectUrls } from "./parallelResearchService.js";
+import { buildProgressiveExtractedData } from "./dataExtractorService.js";
 
-const MAX_SNAPSHOT_CHARS = 25000;
-const HIGHLIGHT_PREVIEW_HOLD_MS = 450;
+const MAX_SNAPSHOT_CHARS = 22000;
+const HIGHLIGHT_PREVIEW_HOLD_MS = 220;
 
 const pausedBrowserSessions = new Map();
 const pausedUserSessions = new Map();
@@ -37,6 +39,7 @@ const TOOL_ALLOWED_ARGS = {
   browser_select_option: new Set(["target", "element", "values"]),
   browser_wait_for: new Set(["time", "text", "textGone"]),
   browser_tabs: new Set(["action", "index", "url", "isolatedContext"]),
+  batch_inspect_urls: new Set(["urls"]),
 };
 
 const AUTH_ACTION_KEYWORDS =
@@ -182,7 +185,9 @@ Rules:
 - Base every decision strictly on Observed Page State, Visited Pages, Execution Plan, and Action History.
 - If no useful page is loaded yet, start via "browser_navigate" to an explicit URL from the task or use DuckDuckGo (https://duckduckgo.com/) with Task Understanding searchQueries. Prefer https://duckduckgo.com/ rather than google.com for general search because google.com often triggers automated bot CAPTCHAs; never try to solve or bypass a CAPTCHA — navigate away to an alternative accessible source if a search page is blocked.
 - MULTI-SITE RESEARCH & PRODUCT COMPARISON:
-  * Whenever requiresMultipleSites or requiresComparison is true, search and inspect MULTIPLE independent relevant websites (at least 2 distinct non-search websites) using "browser_tabs" or "browser_navigate". DO NOT return decisionType: "complete" after checking only 1 website unless alternative sources were verified inaccessible.
+  * Whenever requiresMultipleSites or requiresComparison is true, search and inspect MULTIPLE independent relevant websites (at least 2 distinct non-search websites) using "batch_inspect_urls" (fast parallel read-only inspection for up to 6 discovered listing/product/item URLs at once!), "browser_tabs", or "browser_navigate".
+  * PREFER "batch_inspect_urls" with actionArgs.urls when you already have multiple candidate/detail/source URLs to verify prices, specs, ratings, availability, or internship details — it runs safely with controlled concurrency and avoids slow single-tab round-trips. NEVER pass login, checkout, or form-submission actions to "batch_inspect_urls".
+  * DO NOT return decisionType: "complete" after checking only 1 website unless alternative sources were verified inaccessible.
   * Whenever search results appear, open specific item/listing/product detail pages to inspect exact direct URLs, variants, prices, specifications, ratings, availability, delivery/timelines, and seller/organization info rather than guessing from search snippets.
   * NEVER initiate checkout, purchase, or order placement on shopping/comparison requests unless user explicitly asked and HITL approves.
 - APPLICATIONS & FORM FILLING:
@@ -338,15 +343,10 @@ function buildActionHighlightPayload(decision, observation) {
   };
 }
 
-/**
- * 1. OBSERVE: Captures the current page URL, title, ARIA snapshot, and element boxes.
- */
-async function observeBrowserState(mcpClient) {
-  const result = await mcpClient.callTool("browser_snapshot", {});
-  const rawText =
-    typeof result.output === "string"
-      ? result.output
-      : JSON.stringify(result);
+function parseObservationFromRawOutput(rawText) {
+  if (typeof rawText !== "string" || !rawText.includes("Page URL:")) {
+    return null;
+  }
   const { pageUrl, pageTitle } = parsePageMeta(rawText);
   const elementBoxes = parseElementBoxes(rawText);
   const cleanSnapshot = rawText
@@ -359,6 +359,26 @@ async function observeBrowserState(mcpClient) {
     snapshotText: cleanSnapshot,
     elementBoxes,
   };
+}
+
+/**
+ * 1. OBSERVE: Captures the current page URL, title, ARIA snapshot, and element boxes.
+ */
+async function observeBrowserState(mcpClient) {
+  const result = await mcpClient.callTool("browser_snapshot", {});
+  const rawText =
+    typeof result.output === "string"
+      ? result.output
+      : JSON.stringify(result);
+  return (
+    parseObservationFromRawOutput(rawText) ?? {
+      ...parsePageMeta(rawText),
+      snapshotText: rawText
+        .replace(/\s*\[box=-?\d+,-?\d+,\d+,\d+\]/g, "")
+        .slice(0, MAX_SNAPSHOT_CHARS),
+      elementBoxes: parseElementBoxes(rawText),
+    }
+  );
 }
 
 /**
@@ -417,6 +437,20 @@ async function decideNextAction(taskContext, observation, history, options = {})
     );
   }
 
+  const compactHistory =
+    history.length > 8
+      ? [
+          ...history.slice(0, -8).map((c) => ({
+            cycle: c.cycle,
+            tool: c.action?.tool,
+            resultingUrl: c.resultingUrl,
+            passed: c.verification?.passed,
+            reason: c.verification?.reason,
+          })),
+          ...history.slice(-8),
+        ]
+      : history;
+
   const prompt = `
 Task Instruction: "${taskContext.instruction}"
 ${englishHint ? `Interpreted English Goal: "${englishHint}"` : ""}
@@ -435,7 +469,7 @@ Current Observed Page State:
 ${observation.snapshotText}
 
 Previous Cycles:
-${JSON.stringify(history, null, 2)}
+${JSON.stringify(compactHistory, null, 2)}
 
 Decide the single next action, request_user_input (if waiting for choice or missing user details), or complete if the goal is satisfied.
 `.trim();
@@ -544,14 +578,17 @@ async function waitAndObserveAfterAction(
   mcpClient,
   beforeObs,
   shouldWaitForNav,
-  taskId = null
+  taskId = null,
+  inlineOutput = null
 ) {
-  let afterObs = await observeBrowserState(mcpClient);
+  let afterObs =
+    parseObservationFromRawOutput(inlineOutput) ??
+    (await observeBrowserState(mcpClient));
   if (!shouldWaitForNav) {
     return afterObs;
   }
 
-  const delays = [900, 1300, 1300];
+  const delays = [200, 450, 700];
   for (let attempt = 0; attempt < delays.length; attempt += 1) {
     const signal = getTaskControlSignal(taskId);
     if (signal === "stop" || signal === "pause") {
@@ -566,9 +603,7 @@ async function waitAndObserveAfterAction(
 
     if (
       settledOnNewPage ||
-      (attempt > 0 &&
-        afterObs.snapshotText !== beforeObs.snapshotText &&
-        !isTransientRedirect)
+      (afterObs.snapshotText !== beforeObs.snapshotText && !isTransientRedirect)
     ) {
       break;
     }
@@ -736,6 +771,55 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
   const maxCycles = options.maxCycles ?? 20;
   const maxConsecutiveFailures = options.maxConsecutiveFailures ?? 3;
   const onCycleLog = options.onCycleLog;
+  const onProgress = options.onProgress;
+  const planSteps = Array.isArray(taskContext.plan?.steps)
+    ? taskContext.plan.steps
+    : [];
+  const totalPlanSteps = planSteps.length;
+  const progressiveItems = [];
+  const unavailableSourceNotes = [];
+  let completedSourcesCount = 0;
+  let failedSourcesCount = 0;
+  let lastCycleObservation = null;
+
+  const emitProgress = async (
+    phase,
+    stepLabel,
+    currentUrl,
+    cycleNum = 0,
+    partialExtractedData = undefined
+  ) => {
+    if (!onProgress) return;
+    const effectiveTotal = totalPlanSteps || maxCycles;
+    const idx =
+      totalPlanSteps > 0
+        ? Math.min(totalPlanSteps, Math.max(1, cycleNum || 1))
+        : Math.min(effectiveTotal, Math.max(1, cycleNum || 1));
+    try {
+      await onProgress(
+        {
+          phase,
+          currentStepIndex: idx,
+          totalSteps: effectiveTotal,
+          completedSteps:
+            phase === "completed" ? effectiveTotal : Math.max(0, idx - 1),
+          currentStepLabel:
+            stepLabel ||
+            planSteps[idx - 1]?.description ||
+            `Executing step ${idx}`,
+          currentUrl: currentUrl || null,
+          cycle: cycleNum,
+          maxCycles,
+          completedSources: completedSourcesCount,
+          failedSources: failedSourcesCount,
+          partialItemsCount: progressiveItems.length,
+        },
+        partialExtractedData
+      );
+    } catch {
+      // Progress emission errors should not interrupt browser execution
+    }
+  };
   const secrets = collectSecrets(taskContext.preferences ?? {});
   const hasTestAccount = Boolean(
     taskContext.preferences?.allowTestAccountLogin ||
@@ -1035,17 +1119,29 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
         return stopForUserRequest({ cycle });
       }
       if (signalStart === "pause") {
-        const snapObs = await observeBrowserState(mcpClient).catch(() => ({
-          pageUrl: "",
-          pageTitle: "",
-          snapshotText: "",
-        }));
+        const snapObs =
+          lastCycleObservation ??
+          (await observeBrowserState(mcpClient).catch(() => ({
+            pageUrl: "",
+            pageTitle: "",
+            snapshotText: "",
+          })));
+        lastCycleObservation = null;
         return pauseForUserRequest({ cycle, observation: snapObs });
       }
 
-      // 1. OBSERVE
-      const observation = await observeBrowserState(mcpClient);
+      // 1. OBSERVE (reuse end-of-previous-cycle observation unless resumed or blank)
+      const observation =
+        lastCycleObservation ?? (await observeBrowserState(mcpClient));
+      lastCycleObservation = null;
       recordObservation(observation);
+      await emitProgress(
+        "running",
+        planSteps[Math.min(Math.max(0, cycle - 1), Math.max(0, totalPlanSteps - 1))]?.description ||
+          `Observing ${observation.pageUrl || "browser state"}`,
+        observation.pageUrl,
+        cycle
+      );
 
       if (taskId && mcpClient.cdpPort) {
         await ensureStreamingStarted(
@@ -1461,7 +1557,132 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
         }
       }
 
-      // 3. ACT (highlight target element, execute tool, clear highlight)
+      // 3. ACT (fast parallel read-only inspection OR highlighted interactive browser action)
+      if (
+        decision.toolName === "batch_inspect_urls" &&
+        Array.isArray(decision.actionArgs?.urls) &&
+        decision.actionArgs.urls.length > 0
+      ) {
+        const targetUrls = decision.actionArgs.urls.slice(0, 6);
+        const { signal: batchSignal, release: releaseBatch } =
+          acquireTaskControlAbort(taskId);
+        let batchOutcome = null;
+        try {
+          if (onCycleLog) {
+            await onCycleLog(
+              `Cycle ${cycle}: Parallel inspection started for ${targetUrls.length} source URL(s) (max concurrency 3).`
+            );
+          }
+          batchOutcome = await batchInspectUrls(targetUrls, {
+            concurrency: 3,
+            cachedObservations: observationsByUrl,
+            signal: batchSignal,
+            onSourceResult: async (outcome, doneCount, totalBatchCount) => {
+              if (outcome.ok) {
+                if (!outcome.cached) {
+                  completedSourcesCount += 1;
+                }
+                recordObservation({
+                  pageUrl: outcome.pageUrl || outcome.finalUrl || outcome.url,
+                  pageTitle: outcome.pageTitle || "",
+                  snapshotText: outcome.snapshotText || "",
+                });
+                if (outcome.quickItem) {
+                  progressiveItems.push(outcome.quickItem);
+                }
+                const progressiveExtracted = buildProgressiveExtractedData(
+                  progressiveItems,
+                  {
+                    understanding: taskContext.understanding ?? null,
+                    preferences: taskContext.preferences ?? {},
+                    unavailableNotes: unavailableSourceNotes,
+                    completedSources: completedSourcesCount,
+                    totalSources: totalBatchCount,
+                  }
+                );
+                await emitProgress(
+                  "running",
+                  `Verified ${doneCount}/${totalBatchCount}: ${outcome.pageTitle || outcome.url}`,
+                  outcome.finalUrl || outcome.url,
+                  cycle,
+                  progressiveExtracted
+                );
+              } else if (outcome.status !== "aborted") {
+                failedSourcesCount += 1;
+                const failNote = `${outcome.url} could not be accessed (${outcome.status}: ${outcome.error || "unavailable"}).`;
+                if (!unavailableSourceNotes.includes(failNote)) {
+                  unavailableSourceNotes.push(failNote);
+                }
+                const progressiveExtracted = buildProgressiveExtractedData(
+                  progressiveItems,
+                  {
+                    understanding: taskContext.understanding ?? null,
+                    preferences: taskContext.preferences ?? {},
+                    unavailableNotes: unavailableSourceNotes,
+                    completedSources: completedSourcesCount,
+                    totalSources: totalBatchCount,
+                  }
+                );
+                if (onCycleLog) {
+                  await onCycleLog(`Source skipped (${outcome.status}): ${outcome.url}`);
+                }
+                await emitProgress(
+                  "running",
+                  `Inspected ${doneCount}/${totalBatchCount} (skipped unreachable ${outcome.url})`,
+                  outcome.url,
+                  cycle,
+                  progressiveExtracted
+                );
+              }
+            },
+          });
+        } finally {
+          releaseBatch();
+        }
+
+        const ctrlAfterBatch = getTaskControlSignal(taskId);
+        if (ctrlAfterBatch === "stop") {
+          return stopForUserRequest({ cycle });
+        }
+        if (ctrlAfterBatch === "pause") {
+          return pauseForUserRequest({ cycle, observation });
+        }
+
+        const okResults = (batchOutcome?.results ?? []).filter((r) => r.ok);
+        const failResults = (batchOutcome?.results ?? []).filter((r) => !r.ok);
+        const verification = {
+          passed: okResults.length > 0,
+          pageChanged: okResults.length > 0,
+          reason: `Parallel batch inspected ${okResults.length}/${targetUrls.length} URL(s) cleanly${
+            failResults.length ? ` (${failResults.length} unavailable/blocked)` : ""
+          }.`,
+        };
+        if (!verification.passed) {
+          consecutiveFailures += 1;
+          recoveryAttempts += 1;
+        } else {
+          consecutiveFailures = 0;
+        }
+
+        lastCycleObservation = observation;
+        cycles.push({
+          cycle,
+          observedUrl: observation.pageUrl,
+          thought: decision.thought,
+          action: {
+            tool: "batch_inspect_urls",
+            args: { urls: targetUrls },
+          },
+          verification,
+          resultingUrl: okResults[0]?.finalUrl || observation.pageUrl,
+        });
+
+        if (onCycleLog) {
+          await onCycleLog(`Cycle ${cycle}: batch_inspect_urls -> ${verification.reason}`);
+        }
+        continue;
+      }
+
       let actionOutcome;
       let actionError = null;
       const highlightPayload = buildActionHighlightPayload(decision, observation);
@@ -1528,13 +1749,26 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
         isAuthSubmit ||
         actionOutcome.toolName === "browser_click" ||
         actionOutcome.toolName === "browser_press_key";
+      const inlineToolOutput =
+        typeof actionOutcome.toolResult?.output === "string"
+          ? actionOutcome.toolResult.output
+          : null;
       const afterObservation = await waitAndObserveAfterAction(
         mcpClient,
         observation,
         shouldWaitForNav && !actionOutcome.toolResult?.isError,
-        taskId
+        taskId,
+        inlineToolOutput
       );
       recordObservation(afterObservation);
+      lastCycleObservation = afterObservation;
+      if (
+        afterObservation.pageUrl &&
+        afterObservation.pageUrl !== "about:blank" &&
+        afterObservation.pageUrl !== observation.pageUrl
+      ) {
+        completedSourcesCount += 1;
+      }
       if (getTaskControlSignal(taskId) === "stop") {
         return stopForUserRequest({ cycle });
       }
@@ -1561,7 +1795,7 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
         recoveryHint =
           "Action failed. Re-inspect the latest snapshot refs or try an alternative navigation/selector.";
 
-        await sleepInterruptible(800, taskId);
+        await sleepInterruptible(500, taskId);
       } else {
         consecutiveFailures = 0;
       }
@@ -1590,6 +1824,12 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
           `Cycle ${cycle}: ${actionOutcome.toolName} -> ${verification.reason}`
         );
       }
+      await emitProgress(
+        "running",
+        decision.thought || verification.reason,
+        afterObservation.pageUrl,
+        cycle
+      );
 
       const signalEndCycle = getTaskControlSignal(taskId);
       if (signalEndCycle === "stop") {

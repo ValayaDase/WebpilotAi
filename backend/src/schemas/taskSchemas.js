@@ -194,6 +194,7 @@ export const AgentDecisionSchema = z.object({
       "browser_select_option",
       "browser_wait_for",
       "browser_tabs",
+      "batch_inspect_urls",
     ])
     .nullable()
     .describe("Tool to execute when decisionType is 'act', otherwise null."),
@@ -203,6 +204,12 @@ export const AgentDecisionSchema = z.object({
         .string()
         .nullable()
         .describe("Target URL for browser_navigate or browser_tabs (action='new')."),
+      urls: z
+        .array(z.string())
+        .nullable()
+        .describe(
+          "Up to 6 distinct public listing/product URLs to inspect in parallel via batch_inspect_urls for read-only multi-site comparison/research."
+        ),
       target: z
         .string()
         .nullable()

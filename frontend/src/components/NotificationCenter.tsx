@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Bell,
@@ -14,6 +14,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { GlassBadge } from "@/components/glassyui/glass-badge";
+import { GlassButton } from "@/components/glassyui/glass-button";
+import { GlassPanel } from "@/components/glassyui/glass-panel";
 import type { AppNotification, NotificationType } from "@/types/task";
 
 const NOTIFICATION_STYLES: Record<
@@ -28,51 +31,51 @@ const NOTIFICATION_STYLES: Record<
 > = {
   running: {
     badgeLabel: "Running",
-    badgeClass: "border-indigo-200 bg-indigo-50 text-indigo-900",
-    borderClass: "border-indigo-200",
-    iconColor: "text-indigo-700",
+    badgeClass: "border-indigo-400/40 bg-indigo-500/20 text-indigo-100",
+    borderClass: "border-indigo-400/40",
+    iconColor: "text-indigo-300",
     Icon: Play,
   },
   completed: {
     badgeLabel: "Completed",
-    badgeClass: "border-emerald-200 bg-emerald-50 text-emerald-900",
-    borderClass: "border-emerald-200",
-    iconColor: "text-emerald-700",
+    badgeClass: "border-emerald-400/40 bg-emerald-500/20 text-emerald-100",
+    borderClass: "border-emerald-400/40",
+    iconColor: "text-emerald-300",
     Icon: CheckCircle2,
   },
   failed: {
     badgeLabel: "Failed",
-    badgeClass: "border-red-200 bg-red-50 text-red-900",
-    borderClass: "border-red-200",
-    iconColor: "text-red-700",
+    badgeClass: "border-red-400/40 bg-red-500/20 text-red-100",
+    borderClass: "border-red-400/40",
+    iconColor: "text-red-300",
     Icon: AlertCircle,
   },
   approval_required: {
     badgeLabel: "Approval Required",
-    badgeClass: "border-orange-300 bg-orange-50 text-orange-950",
-    borderClass: "border-orange-300",
-    iconColor: "text-orange-700",
+    badgeClass: "border-orange-400/45 bg-orange-500/25 text-orange-100",
+    borderClass: "border-orange-400/45",
+    iconColor: "text-orange-300",
     Icon: ShieldAlert,
   },
   paused: {
     badgeLabel: "Paused",
-    badgeClass: "border-amber-300 bg-amber-50 text-amber-950",
-    borderClass: "border-amber-300",
-    iconColor: "text-amber-700",
+    badgeClass: "border-amber-400/45 bg-amber-500/20 text-amber-100",
+    borderClass: "border-amber-400/45",
+    iconColor: "text-amber-300",
     Icon: PauseCircle,
   },
   resumed: {
     badgeLabel: "Resumed",
-    badgeClass: "border-sky-200 bg-sky-50 text-sky-900",
-    borderClass: "border-sky-200",
-    iconColor: "text-sky-700",
+    badgeClass: "border-sky-400/40 bg-sky-500/20 text-sky-100",
+    borderClass: "border-sky-400/40",
+    iconColor: "text-sky-300",
     Icon: PlayCircle,
   },
   stopped: {
     badgeLabel: "Stopped",
-    badgeClass: "border-stone-300 bg-stone-100 text-stone-800",
-    borderClass: "border-stone-300",
-    iconColor: "text-stone-700",
+    badgeClass: "border-stone-400/35 bg-stone-500/20 text-stone-100",
+    borderClass: "border-stone-400/35",
+    iconColor: "text-stone-300",
     Icon: Square,
   },
 };
@@ -94,7 +97,7 @@ interface NotificationBellProps {
   onSelectNotification: (notification: AppNotification) => void;
 }
 
-export function NotificationBell({
+export const NotificationBell = memo(function NotificationBell({
   notifications,
   onMarkAllRead,
   onClearAll,
@@ -121,36 +124,46 @@ export function NotificationBell({
 
   return (
     <div className="relative" ref={containerRef}>
-      <button
+      <GlassButton
         type="button"
+        size="sm"
+        variant="soft"
+        lens={false}
         onClick={() => setIsOpen((prev) => !prev)}
-        className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E8DED3] bg-white text-[#81746A] transition-colors hover:border-[#C4A484] hover:text-[#493629]"
+        className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/22 bg-white/[0.12] p-0 !text-[#FAF5F0]"
         aria-label={`Notifications (${unreadCount} unread)`}
         title="Task Notifications"
       >
         <Bell className="h-4 w-4" />
         {unreadCount > 0 && (
-          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#493629] px-1 text-[10px] font-semibold text-[#FAF8F5]">
+          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-600 px-1 text-[10px] font-semibold text-white shadow-xs">
             {unreadCount > 9 ? "9+" : unreadCount}
           </span>
         )}
-      </button>
+      </GlassButton>
 
       {isOpen && (
-        <div
+        <GlassPanel
           role="dialog"
           aria-label="Task notifications"
-          className="absolute right-0 z-40 mt-2 w-80 overflow-hidden rounded-2xl border border-[#E8DED3] bg-white shadow-lg sm:w-96"
+          variant="panel"
+          elevation="raised"
+          preset="prominent"
+          lens={false}
+          className="absolute right-0 z-40 mt-2 w-80 overflow-hidden rounded-2xl border border-white/25 bg-[#1B0C08]/88 p-0 text-[#FAF5F0] shadow-[0_24px_60px_-15px_rgba(0,0,0,0.75)] backdrop-blur-xl sm:w-96"
         >
-          <div className="flex items-center justify-between border-b border-[#E8DED3] bg-[#FAF8F5] px-4 py-3">
+          <div className="flex items-center justify-between border-b border-white/15 bg-white/[0.06] px-4 py-3">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#493629]">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#FAF5F0]">
                 Notifications
               </span>
               {unreadCount > 0 && (
-                <span className="rounded-full bg-[#F1EBE4] px-2 py-0.5 text-[11px] font-medium text-[#493629]">
+                <GlassBadge
+                  tone="orange"
+                  className="bg-amber-500/20 text-[11px] font-semibold text-amber-100"
+                >
                   {unreadCount} new
-                </span>
+                </GlassBadge>
               )}
             </div>
 
@@ -160,7 +173,7 @@ export function NotificationBell({
                   <button
                     type="button"
                     onClick={onMarkAllRead}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[#81746A] hover:bg-[#F1EBE4] hover:text-[#493629]"
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[#DFCBB8] hover:bg-white/[0.1] hover:text-white"
                     title="Mark all as read"
                   >
                     <CheckCheck className="h-3.5 w-3.5" />
@@ -169,7 +182,7 @@ export function NotificationBell({
                   <button
                     type="button"
                     onClick={onClearAll}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[#81746A] hover:bg-red-50 hover:text-red-700"
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[#DFCBB8] hover:bg-red-500/20 hover:text-red-200"
                     title="Clear notifications"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -181,12 +194,12 @@ export function NotificationBell({
 
           <div className="max-h-96 overflow-y-auto">
             {notifications.length === 0 ? (
-              <div className="px-4 py-8 text-center text-xs text-[#81746A]">
+              <div className="px-4 py-8 text-center text-xs text-[#DFCBB8]">
                 No notifications yet. Task completions, failures, pauses,
                 resumes, and approvals will appear here.
               </div>
             ) : (
-              <ul className="divide-y divide-[#E8DED3]">
+              <ul className="divide-y divide-white/12">
                 {notifications.map((item) => {
                   const cfg = NOTIFICATION_STYLES[item.type];
                   const Icon = cfg.Icon;
@@ -198,8 +211,8 @@ export function NotificationBell({
                           onSelectNotification(item);
                           setIsOpen(false);
                         }}
-                        className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[#FAF8F5] ${
-                          item.read ? "bg-white" : "bg-[#FAF8F5]/70"
+                        className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.08] ${
+                          item.read ? "bg-transparent" : "bg-white/[0.05]"
                         }`}
                       >
                         <Icon
@@ -212,23 +225,23 @@ export function NotificationBell({
                             >
                               {cfg.badgeLabel}
                             </span>
-                            <span className="text-[10px] font-mono text-[#81746A]">
+                            <span className="text-[10px] font-mono text-[#DFCBB8]">
                               {formatTime(item.timestamp)}
                             </span>
                           </div>
-                          <p className="text-xs font-medium text-[#2B211B]">
+                          <p className="text-xs font-medium text-[#FAF5F0]">
                             {item.title}
                           </p>
-                          <p className="line-clamp-2 text-[11px] text-[#81746A]">
+                          <p className="line-clamp-2 text-[11px] text-[#DFCBB8]">
                             {item.instruction}
                           </p>
-                          <p className="font-mono text-[10px] text-[#967354]">
+                          <p className="font-mono text-[10px] text-amber-300/90">
                             {item.taskId}
                           </p>
                         </div>
                         {!item.read && (
                           <span
-                            className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#493629]"
+                            className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-amber-400"
                             aria-label="Unread"
                           />
                         )}
@@ -239,11 +252,11 @@ export function NotificationBell({
               </ul>
             )}
           </div>
-        </div>
+        </GlassPanel>
       )}
     </div>
   );
-}
+});
 
 interface NotificationToastStackProps {
   toasts: AppNotification[];
@@ -251,7 +264,7 @@ interface NotificationToastStackProps {
   onSelect: (notification: AppNotification) => void;
 }
 
-export function NotificationToastStack({
+export const NotificationToastStack = memo(function NotificationToastStack({
   toasts,
   onDismiss,
   onSelect,
@@ -268,10 +281,14 @@ export function NotificationToastStack({
         const cfg = NOTIFICATION_STYLES[toast.type];
         const Icon = cfg.Icon;
         return (
-          <div
+          <GlassPanel
             key={toast.id}
             role="status"
-            className={`flex items-start gap-3 rounded-2xl border bg-white p-3.5 shadow-lg ${cfg.borderClass}`}
+            variant="card"
+            elevation="raised"
+            preset="prominent"
+            lens={false}
+            className={`flex items-start gap-3 rounded-2xl border bg-[#1B0C08]/88 p-3.5 text-[#FAF5F0] shadow-[0_20px_50px_-14px_rgba(0,0,0,0.75)] backdrop-blur-xl ${cfg.borderClass}`}
           >
             <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${cfg.iconColor}`} />
             <button
@@ -285,14 +302,14 @@ export function NotificationToastStack({
                 >
                   {cfg.badgeLabel}
                 </span>
-                <span className="font-mono text-[10px] text-[#81746A]">
+                <span className="font-mono text-[10px] text-[#DFCBB8]">
                   {formatTime(toast.timestamp)}
                 </span>
               </div>
-              <p className="mt-1 text-xs font-semibold text-[#2B211B]">
+              <p className="mt-1 text-xs font-semibold text-[#FAF5F0]">
                 {toast.title}
               </p>
-              <p className="mt-0.5 line-clamp-1 text-[11px] text-[#81746A]">
+              <p className="mt-0.5 line-clamp-1 text-[11px] text-[#DFCBB8]">
                 {toast.instruction}
               </p>
             </button>
@@ -300,13 +317,13 @@ export function NotificationToastStack({
               type="button"
               onClick={() => onDismiss(toast.id)}
               aria-label="Dismiss notification"
-              className="rounded-lg p-1 text-[#81746A] hover:bg-[#F1EBE4] hover:text-[#493629]"
+              className="rounded-lg p-1 text-[#DFCBB8] hover:bg-white/[0.12] hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
             </button>
-          </div>
+          </GlassPanel>
         );
       })}
     </div>
   );
-}
+});

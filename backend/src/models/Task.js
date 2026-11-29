@@ -59,6 +59,10 @@ const taskSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.Mixed,
       default: null,
     },
+    progress: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     logs: {
       type: [taskLogSchema],
       default: [],
@@ -72,6 +76,8 @@ const taskSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+taskSchema.index({ status: 1, createdAt: -1 });
 
 taskSchema.set("toJSON", {
   transform(_doc, ret) {
@@ -92,6 +98,7 @@ taskSchema.set("toJSON", {
       plan: ret.plan ?? null,
       result: ret.result ?? null,
       pendingApproval: ret.pendingApproval ?? null,
+      progress: ret.progress ?? null,
       logs: ret.logs ?? [],
       error: ret.error ?? null,
       createdAt: ret.createdAt,
@@ -99,6 +106,54 @@ taskSchema.set("toJSON", {
     };
   },
 });
+
+export function toTaskSummaryJson(taskObj) {
+  const safePrefs = { ...(taskObj.preferences ?? {}) };
+  if (safePrefs.testAccount && typeof safePrefs.testAccount === "object") {
+    safePrefs.testAccount = {
+      ...safePrefs.testAccount,
+      password: safePrefs.testAccount.password ? "***" : "",
+    };
+  }
+
+  const rawLogs = Array.isArray(taskObj.logs) ? taskObj.logs : [];
+  const rawResult = taskObj.result ?? null;
+  const rawExtracted = rawResult?.extractedData ?? null;
+
+  return {
+    id: taskObj.id ?? taskObj.taskId,
+    instruction: taskObj.instruction,
+    status: taskObj.status,
+    preferences: safePrefs,
+    understanding: taskObj.understanding ?? null,
+    plan: taskObj.plan ?? null,
+    pendingApproval: taskObj.pendingApproval ?? null,
+    progress: taskObj.progress ?? null,
+    logsCount: rawLogs.length,
+    logs: rawLogs.slice(-4),
+    result: rawResult
+      ? {
+          status: rawResult.status,
+          summary: rawResult.summary ?? "",
+          totalCycles: rawResult.totalCycles ?? 0,
+          recoveryAttempts: rawResult.recoveryAttempts ?? 0,
+          cyclesCount: Array.isArray(rawResult.cycles) ? rawResult.cycles.length : 0,
+          cycles: [],
+          extractedData: rawExtracted
+            ? {
+                ...rawExtracted,
+                items: Array.isArray(rawExtracted.items)
+                  ? rawExtracted.items.slice(0, 6)
+                  : [],
+              }
+            : null,
+        }
+      : null,
+    error: taskObj.error ?? null,
+    createdAt: taskObj.createdAt,
+    updatedAt: taskObj.updatedAt,
+  };
+}
 
 const Task = mongoose.models.Task || mongoose.model("Task", taskSchema);
 

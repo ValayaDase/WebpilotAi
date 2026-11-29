@@ -1,13 +1,17 @@
-export function WelcomeSection() {
+"use client";
+
+import { memo } from "react";
+
+export const WelcomeSection = memo(function WelcomeSection() {
   return (
-    <section className="space-y-2">
-      <h2 className="text-2xl font-semibold tracking-tight text-[#2B211B] sm:text-3xl">
+    <section className="space-y-1.5">
+      <h2 className="text-2xl font-semibold tracking-tight text-[#FAF8F5] drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)] sm:text-3xl">
         Your browser. Your instructions. Your AI agent.
       </h2>
-      <p className="max-w-2xl text-sm leading-relaxed text-[#81746A] sm:text-base">
-        Let WebPilot handle repetitive web tasks while you focus on what matters.
+      <p className="text-sm text-[#F5E6D8] drop-shadow-[0_1px_6px_rgba(0,0,0,0.6)]">
+        Describe your goal below — WebPilot launches immediately, tracks live
+        progress in Active Task, and pauses safely whenever your approval is needed.
       </p>
     </section>
   );
-}
-
+});

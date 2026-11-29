@@ -48,54 +48,62 @@ export async function createPlaywrightMcpClient(options = {}) {
 
   if (enableCdp) {
     cdpPort = await allocateFreeLocalPort();
-    tempConfigPath = path.join(
-      os.tmpdir(),
-      `webpilot-playwright-mcp-${cdpPort}-${Date.now()}.json`
-    );
-
-    const mcpConfig = {
-      browser: {
-        browserName: "chromium",
-        launchOptions: {
-          headless,
-          args: [
-            `--remote-debugging-port=${cdpPort}`,
-            "--remote-debugging-address=127.0.0.1",
-          ],
-        },
-        contextOptions: {
-          viewport,
-        },
-      },
-      snapshot: {
-        boxes: true,
-      },
-      redactUrlParams: [
-        "access_token",
-        "token",
-        "id_token",
-        "refresh_token",
-        "code",
-        "password",
-        "secret",
-        "api_key",
-        "apikey",
-        "auth",
-      ],
-    };
-
-    await fs.promises.writeFile(
-      tempConfigPath,
-      JSON.stringify(mcpConfig, null, 2),
-      "utf8"
-    );
-    args.push("--config", tempConfigPath);
-  } else {
-    args.push("--browser=chromium");
-    if (headless) {
-      args.push("--headless");
-    }
   }
+
+  tempConfigPath = path.join(
+    os.tmpdir(),
+    `webpilot-playwright-mcp-${cdpPort ?? "nocdp"}-${Date.now()}.json`
+  );
+
+  const mcpConfig = {
+    browser: {
+      browserName: "chromium",
+      launchOptions: {
+        headless,
+        ...(enableCdp && cdpPort
+          ? {
+              args: [
+                `--remote-debugging-port=${cdpPort}`,
+                "--remote-debugging-address=127.0.0.1",
+              ],
+            }
+          : {}),
+      },
+      contextOptions: {
+        viewport,
+      },
+    },
+    timeouts: {
+      action: 6000,
+      navigation: 15000,
+      expect: 4000,
+      settle: 180,
+    },
+    imageResponses: "omit",
+    snapshot: {
+      mode: "full",
+      boxes: true,
+    },
+    redactUrlParams: [
+      "access_token",
+      "token",
+      "id_token",
+      "refresh_token",
+      "code",
+      "password",
+      "secret",
+      "api_key",
+      "apikey",
+      "auth",
+    ],
+  };
+
+  await fs.promises.writeFile(
+    tempConfigPath,
+    JSON.stringify(mcpConfig, null, 2),
+    "utf8"
+  );
+  args.push("--config", tempConfigPath);
 
   const mcpClient = new McpClientService("webpilot-playwright-client");
   mcpClient.cdpPort = cdpPort;

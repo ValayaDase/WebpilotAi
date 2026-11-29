@@ -1,4 +1,6 @@
 import { Compass, Database, Workflow, type LucideIcon } from "lucide-react";
+import { GlassBadge } from "@/components/glassyui/glass-badge";
+import { GlassPanel } from "@/components/glassyui/glass-panel";
 
 interface FeatureItem {
   title: string;
@@ -28,40 +30,49 @@ export function FeatureCards() {
   return (
     <section aria-label="Planned capabilities" className="space-y-3">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold uppercase tracking-wider text-[#81746A]">
+        <h3 className="text-sm font-semibold uppercase tracking-wider text-[#FAF8F5] drop-shadow-xs">
           Platform Capabilities
         </h3>
-        <span className="text-xs text-[#81746A]">Upcoming integrations</span>
+        <span className="text-xs font-medium text-[#F1DFCE] drop-shadow-xs">
+          Upcoming integrations
+        </span>
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {FEATURES.map((feature) => {
           const Icon = feature.icon;
           return (
-            <div
+            <GlassPanel
               key={feature.title}
-              className="flex flex-col justify-between rounded-2xl border border-[#E8DED3] bg-white p-5 shadow-xs transition-colors hover:border-[#C4A484]"
+              variant="card"
+              interactive
+              preset="standard"
+              lens={false}
+              className="flex flex-col justify-between rounded-2xl border border-white/22 bg-[#160A07]/46 p-5 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.26)] backdrop-blur-md"
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F1EBE4] text-[#493629]">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/22 bg-white/[0.12] text-amber-200 shadow-2xs">
                     <Icon className="h-5 w-5" />
                   </div>
-                  <span className="rounded-full border border-[#E8DED3] bg-[#FAF8F5] px-2.5 py-0.5 text-[11px] font-medium text-[#81746A]">
+                  <GlassBadge
+                    tone="neutral"
+                    className="border border-white/20 bg-white/[0.1] text-[11px] font-medium text-[#FAF5F0]"
+                  >
                     Planned
-                  </span>
+                  </GlassBadge>
                 </div>
 
                 <div className="space-y-1">
-                  <h4 className="text-base font-semibold text-[#2B211B]">
+                  <h4 className="text-base font-semibold text-[#FAF5F0]">
                     {feature.title}
                   </h4>
-                  <p className="text-sm leading-relaxed text-[#81746A]">
+                  <p className="text-sm leading-relaxed text-[#DFCBB8]">
                     {feature.description}
                   </p>
                 </div>
               </div>
-            </div>
+            </GlassPanel>
           );
         })}
       </div>

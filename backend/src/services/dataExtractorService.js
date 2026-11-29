@@ -309,3 +309,57 @@ Extract verified structured results matching ExtractedDataSchema.
   };
 }
 
+/**
+ * Incrementally merges and deduplicates verified quick items during an active
+ * execution loop so comparison tables and live results update progressively
+ * before the entire task finishes.
+ */
+export function buildProgressiveExtractedData(
+  items = [],
+  {
+    understanding = null,
+    preferences = {},
+    unavailableNotes = [],
+    completedSources = 0,
+    totalSources = 0,
+  } = {}
+) {
+  const validItems = Array.isArray(items)
+    ? items.filter((it) => it && typeof it.title === "string" && it.title.trim())
+    : [];
+
+  if (validItems.length === 0 && (!Array.isArray(unavailableNotes) || unavailableNotes.length === 0)) {
+    return null;
+  }
+
+  const resultMode = understanding?.requiresApplicationOrForm
+    ? "application"
+    : understanding?.requiresComparison || understanding?.requiresMultipleSites
+    ? "comparison"
+    : "general";
+
+  const progressText =
+    totalSources > 0
+      ? `Live extraction progress: verified ${completedSources} of ${totalSources} source(s) (${validItems.length} item(s) collected so far).`
+      : `Live extraction progress: collected ${validItems.length} verified item(s) so far.`;
+
+  try {
+    return validateExtractedData(
+      {
+        resultMode,
+        summary: progressText,
+        items: validItems,
+        totalFound: validItems.length,
+        comparisonMetrics: null,
+        applicationReport: null,
+        unavailableOrUnverifiedNotes: unavailableNotes.length ? unavailableNotes : null,
+        confidenceNote:
+          "Progressive live results captured directly from visited pages; final validation completes when execution finishes.",
+      },
+      preferences
+    );
+  } catch {
+    return null;
+  }
+}
+

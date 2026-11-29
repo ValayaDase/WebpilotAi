@@ -30,6 +30,20 @@ export async function orchestrateTask(task, persistUpdate) {
   let latestTask = await persistUpdate({
     status: "planning",
     error: null,
+    progress: {
+      phase: "planning",
+      currentStepIndex: 0,
+      totalSteps: 0,
+      completedSteps: 0,
+      currentStepLabel: "Understanding request and designing execution plan...",
+      currentUrl: null,
+      cycle: 0,
+      maxCycles: 0,
+      completedSources: 0,
+      failedSources: 0,
+      partialItemsCount: 0,
+      updatedAt: new Date().toISOString(),
+    },
     logMessage: "Agent orchestration started.",
   });
 
@@ -73,6 +87,21 @@ export async function orchestrateTask(task, persistUpdate) {
     latestTask = await persistUpdate({
       plan: planResult.plan,
       status: "planned",
+      progress: {
+        phase: "planned",
+        currentStepIndex: 0,
+        totalSteps: planResult.plan.steps.length,
+        completedSteps: 0,
+        currentStepLabel:
+          planResult.plan.steps[0]?.description || "Plan ready for browser execution",
+        currentUrl: null,
+        cycle: 0,
+        maxCycles: 0,
+        completedSources: 0,
+        failedSources: 0,
+        partialItemsCount: 0,
+        updatedAt: new Date().toISOString(),
+      },
       logMessage: `Execution plan created with ${planResult.plan.steps.length} steps.`,
     });
 
@@ -140,9 +169,37 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
     }
   }
 
+  const requiresDeepWorkflow = Boolean(
+    workingTask.understanding?.requiresMultipleSites ||
+      workingTask.understanding?.requiresComparison ||
+      workingTask.understanding?.requiresApplicationOrForm
+  );
+
+  const planStepsCount = Array.isArray(workingTask.plan?.steps)
+    ? workingTask.plan.steps.length
+    : 0;
+  const preservedExtractedData =
+    workingTask.result?.extractedData ?? null;
+
   await persistUpdate({
     status: "running",
     error: null,
+    progress: {
+      phase: "running",
+      currentStepIndex: Math.max(1, (options.previousCycles?.length ?? 0) + 1),
+      totalSteps: planStepsCount,
+      completedSteps: Math.min(planStepsCount, options.previousCycles?.length ?? 0),
+      currentStepLabel:
+        workingTask.plan?.steps?.[0]?.description ||
+        "Starting Chromium automation session...",
+      currentUrl: null,
+      cycle: options.previousCycles?.length ?? 0,
+      maxCycles: requiresDeepWorkflow ? 26 : 20,
+      completedSources: 0,
+      failedSources: 0,
+      partialItemsCount: preservedExtractedData?.items?.length ?? 0,
+      updatedAt: new Date().toISOString(),
+    },
     logMessage: options.approvedAction
       ? "Resuming browser execution after human approval."
       : options.resumeFromUserPause
@@ -150,11 +207,7 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
       : "Starting browser execution (Observe -> Decide -> Act -> Verify).",
   });
 
-  const requiresDeepWorkflow = Boolean(
-    workingTask.understanding?.requiresMultipleSites ||
-      workingTask.understanding?.requiresComparison ||
-      workingTask.understanding?.requiresApplicationOrForm
-  );
+  let latestProgressiveExtracted = preservedExtractedData;
 
   try {
     const loopResult = await runObserveDecideActVerifyLoop(workingTask, {
@@ -167,6 +220,26 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
       onCycleLog: async (message) => {
         await persistUpdate({ logMessage: message });
       },
+      onProgress: async (progressPayload, partialExtractedData = undefined) => {
+        const updateDoc = {
+          progress: {
+            ...progressPayload,
+            updatedAt: new Date().toISOString(),
+          },
+        };
+        if (partialExtractedData) {
+          latestProgressiveExtracted = partialExtractedData;
+          updateDoc.result = {
+            status: "running",
+            summary: partialExtractedData.summary || "Gathering verified results...",
+            totalCycles: progressPayload.cycle ?? 0,
+            recoveryAttempts: 0,
+            cycles: [],
+            extractedData: partialExtractedData,
+          };
+        }
+        await persistUpdate(updateDoc);
+      },
     });
 
     const { observations, pendingApproval, ...publicLoopResult } = loopResult;
@@ -174,9 +247,23 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
     if (loopResult.status === "paused") {
       return persistUpdate({
         status: "paused",
+        progress: {
+          phase: "paused",
+          currentStepIndex: loopResult.totalCycles,
+          totalSteps: planStepsCount,
+          completedSteps: Math.min(planStepsCount, loopResult.totalCycles),
+          currentStepLabel: "Execution paused safely by user.",
+          currentUrl: loopResult.cycles?.at(-1)?.resultingUrl ?? null,
+          cycle: loopResult.totalCycles,
+          maxCycles: requiresDeepWorkflow ? 26 : 20,
+          completedSources: observations?.length ?? 0,
+          failedSources: 0,
+          partialItemsCount: latestProgressiveExtracted?.items?.length ?? 0,
+          updatedAt: new Date().toISOString(),
+        },
         result: {
           ...publicLoopResult,
-          extractedData: null,
+          extractedData: latestProgressiveExtracted,
         },
         error: null,
         logMessage: "Task paused by user.",
@@ -187,9 +274,23 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
       return persistUpdate({
         status: "stopped",
         pendingApproval: workingTask.pendingApproval ?? null,
+        progress: {
+          phase: "stopped",
+          currentStepIndex: loopResult.totalCycles,
+          totalSteps: planStepsCount,
+          completedSteps: Math.min(planStepsCount, loopResult.totalCycles),
+          currentStepLabel: "Execution stopped by user.",
+          currentUrl: loopResult.cycles?.at(-1)?.resultingUrl ?? null,
+          cycle: loopResult.totalCycles,
+          maxCycles: requiresDeepWorkflow ? 26 : 20,
+          completedSources: observations?.length ?? 0,
+          failedSources: 0,
+          partialItemsCount: latestProgressiveExtracted?.items?.length ?? 0,
+          updatedAt: new Date().toISOString(),
+        },
         result: {
           ...publicLoopResult,
-          extractedData: null,
+          extractedData: latestProgressiveExtracted,
         },
         error: null,
         logMessage: "Task stopped by user.",
@@ -203,18 +304,48 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
       return persistUpdate({
         status: "pending_form_approval",
         pendingApproval,
+        progress: {
+          phase: "awaiting_approval",
+          currentStepIndex: Math.max(1, loopResult.totalCycles + 1),
+          totalSteps: planStepsCount,
+          completedSteps: Math.min(planStepsCount, loopResult.totalCycles),
+          currentStepLabel: pendingApproval?.reason || "Waiting for human approval.",
+          currentUrl: loopResult.cycles?.at(-1)?.resultingUrl ?? null,
+          cycle: loopResult.totalCycles,
+          maxCycles: requiresDeepWorkflow ? 26 : 20,
+          completedSources: observations?.length ?? 0,
+          failedSources: 0,
+          partialItemsCount: latestProgressiveExtracted?.items?.length ?? 0,
+          updatedAt: new Date().toISOString(),
+        },
         result: {
           ...publicLoopResult,
-          extractedData: null,
+          extractedData: latestProgressiveExtracted,
         },
         error: null,
         logMessage: `Pending form/checkout approval: ${pendingApproval.reason}`,
       });
     }
 
-    let extractedData = null;
+    let extractedData = latestProgressiveExtracted;
 
     if (loopResult.status === "completed") {
+      await persistUpdate({
+        progress: {
+          phase: "extracting",
+          currentStepIndex: planStepsCount || loopResult.totalCycles,
+          totalSteps: planStepsCount || loopResult.totalCycles,
+          completedSteps: Math.max(0, (planStepsCount || loopResult.totalCycles) - 1),
+          currentStepLabel: "Finalizing & verifying structured comparison results...",
+          currentUrl: loopResult.cycles?.at(-1)?.resultingUrl ?? null,
+          cycle: loopResult.totalCycles,
+          maxCycles: requiresDeepWorkflow ? 26 : 20,
+          completedSources: observations?.length ?? 0,
+          failedSources: 0,
+          partialItemsCount: latestProgressiveExtracted?.items?.length ?? 0,
+          updatedAt: new Date().toISOString(),
+        },
+      });
       const { signal: extractSignal, release: releaseExtract } =
         acquireTaskControlAbort(workingTask.id);
       try {
@@ -240,7 +371,7 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
             status: "stopped",
             result: {
               ...publicLoopResult,
-              extractedData: null,
+              extractedData: latestProgressiveExtracted,
             },
             error: null,
             logMessage: "Task stopped by user.",
@@ -257,6 +388,26 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
     const finalTask = await persistUpdate({
       status: loopResult.status,
       pendingApproval: options.approvedAction ? workingTask.pendingApproval : null,
+      progress: {
+        phase: loopResult.status,
+        currentStepIndex: planStepsCount || loopResult.totalCycles,
+        totalSteps: planStepsCount || loopResult.totalCycles,
+        completedSteps:
+          loopResult.status === "completed"
+            ? planStepsCount || loopResult.totalCycles
+            : Math.min(planStepsCount || loopResult.totalCycles, loopResult.totalCycles),
+        currentStepLabel:
+          loopResult.status === "completed"
+            ? "Execution and verification completed."
+            : loopResult.summary || "Execution ended.",
+        currentUrl: loopResult.cycles?.at(-1)?.resultingUrl ?? null,
+        cycle: loopResult.totalCycles,
+        maxCycles: requiresDeepWorkflow ? 26 : 20,
+        completedSources: observations?.length ?? 0,
+        failedSources: 0,
+        partialItemsCount: extractedData?.items?.length ?? 0,
+        updatedAt: new Date().toISOString(),
+      },
       result: {
         ...publicLoopResult,
         extractedData,

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import Task from "../models/Task.js";
+import Task, { toTaskSummaryJson } from "../models/Task.js";
 import { isDatabaseConnected } from "../config/db.js";
 import { understandTask } from "../services/taskUnderstandingService.js";
 import { createTaskPlan } from "../services/taskPlannerService.js";
@@ -136,24 +136,108 @@ export async function createTask(req, res, next) {
 /**
  * GET /api/tasks
  * Returns recorded tasks ordered from newest to oldest.
+ * Supports optional ?view=summary, ?status=, ?q=, ?limit=, ?offset= without breaking full default output.
  */
-export async function getTasks(_req, res, next) {
+export async function getTasks(req, res, next) {
   try {
-    if (isDatabaseConnected()) {
-      const docs = await Task.find().sort({ createdAt: -1 }).exec();
-      const tasks = docs.map((doc) => doc.toJSON());
+    const view = typeof req.query?.view === "string" ? req.query.view : "";
+    const statusFilter =
+      typeof req.query?.status === "string" ? req.query.status.trim() : "";
+    const queryFilter =
+      typeof req.query?.q === "string" ? req.query.q.trim().toLowerCase() : "";
+    const limitNum = Number(req.query?.limit);
+    const offsetNum = Number(req.query?.offset);
 
-      return res.status(200).json({
-        success: true,
-        count: tasks.length,
-        tasks,
-      });
+    let tasksList = [];
+    let totalCount = 0;
+
+    if (isDatabaseConnected()) {
+      const mongoFilter = {};
+      if (statusFilter && statusFilter !== "all") {
+        if (statusFilter === "active") {
+          mongoFilter.status = {
+            $in: [
+              "pending",
+              "planning",
+              "planned",
+              "running",
+              "paused",
+              "pending_form_approval",
+              "awaiting_approval",
+            ],
+          };
+        } else {
+          mongoFilter.status = statusFilter;
+        }
+      }
+      if (queryFilter) {
+        mongoFilter.instruction = {
+          $regex: queryFilter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+          $options: "i",
+        };
+      }
+
+      if (view === "summary") {
+        // Projection excludes heavy cycles array & keeps query snappy
+        const query = Task.find(mongoFilter)
+          .sort({ createdAt: -1 })
+          .select("-result.cycles");
+        if (Number.isFinite(offsetNum) && offsetNum > 0) {
+          query.skip(Math.floor(offsetNum));
+        }
+        if (Number.isFinite(limitNum) && limitNum > 0) {
+          query.limit(Math.min(200, Math.floor(limitNum)));
+        }
+        const [docs, countVal] = await Promise.all([
+          query.lean().exec(),
+          Task.countDocuments(mongoFilter),
+        ]);
+        tasksList = docs.map((doc) => toTaskSummaryJson(doc));
+        totalCount = countVal;
+      } else {
+        const docs = await Task.find(mongoFilter).sort({ createdAt: -1 }).exec();
+        tasksList = docs.map((doc) => doc.toJSON());
+        totalCount = tasksList.length;
+      }
+    } else {
+      let filtered = [...inMemoryTasks];
+      if (statusFilter && statusFilter !== "all") {
+        filtered =
+          statusFilter === "active"
+            ? filtered.filter((t) =>
+                [
+                  "pending",
+                  "planning",
+                  "planned",
+                  "running",
+                  "paused",
+                  "pending_form_approval",
+                  "awaiting_approval",
+                ].includes(t.status)
+              )
+            : filtered.filter((t) => t.status === statusFilter);
+      }
+      if (queryFilter) {
+        filtered = filtered.filter((t) =>
+          String(t.instruction || "").toLowerCase().includes(queryFilter)
+        );
+      }
+      totalCount = filtered.length;
+      const start =
+        Number.isFinite(offsetNum) && offsetNum > 0 ? Math.floor(offsetNum) : 0;
+      const end =
+        Number.isFinite(limitNum) && limitNum > 0
+          ? start + Math.min(200, Math.floor(limitNum))
+          : undefined;
+      const sliced = filtered.slice(start, end);
+      tasksList =
+        view === "summary" ? sliced.map((t) => toTaskSummaryJson(t)) : sliced;
     }
 
     return res.status(200).json({
       success: true,
-      count: inMemoryTasks.length,
-      tasks: [...inMemoryTasks],
+      count: totalCount,
+      tasks: tasksList,
     });
   } catch (error) {
     return next(error);
@@ -284,34 +368,49 @@ async function runWithTaskPersistence(id, runner) {
       return null;
     }
 
+    let saveQueue = Promise.resolve();
     const persistUpdate = async ({
       status,
       preferences,
       understanding,
       plan,
+      progress,
       result,
       pendingApproval,
       error,
       logMessage,
     }) => {
-      if (status !== undefined) doc.status = status;
-      if (preferences !== undefined) {
-        doc.preferences = preferences;
-        doc.markModified("preferences");
-      }
-      if (understanding !== undefined) doc.understanding = understanding;
-      if (plan !== undefined) doc.plan = plan;
-      if (result !== undefined) doc.result = result;
-      if (pendingApproval !== undefined) {
-        doc.pendingApproval = pendingApproval;
-        doc.markModified("pendingApproval");
-      }
-      if (error !== undefined) doc.error = error;
-      if (logMessage) {
-        doc.logs.push({ message: logMessage, timestamp: new Date() });
-      }
-      await doc.save();
-      return doc.toJSON();
+      const runSave = async () => {
+        if (status !== undefined) doc.status = status;
+        if (preferences !== undefined) {
+          doc.preferences = preferences;
+          doc.markModified("preferences");
+        }
+        if (understanding !== undefined) doc.understanding = understanding;
+        if (plan !== undefined) doc.plan = plan;
+        if (progress !== undefined) {
+          doc.progress = progress;
+          doc.markModified("progress");
+        }
+        if (result !== undefined) {
+          doc.result = result;
+          doc.markModified("result");
+        }
+        if (pendingApproval !== undefined) {
+          doc.pendingApproval = pendingApproval;
+          doc.markModified("pendingApproval");
+        }
+        if (error !== undefined) doc.error = error;
+        if (logMessage) {
+          doc.logs.push({ message: logMessage, timestamp: new Date() });
+        }
+        await doc.save();
+        return doc.toJSON();
+      };
+
+      const queued = saveQueue.then(runSave, runSave);
+      saveQueue = queued.catch(() => {});
+      return queued;
     };
 
     return runner(
@@ -332,6 +431,7 @@ async function runWithTaskPersistence(id, runner) {
     preferences,
     understanding,
     plan,
+    progress,
     result,
     pendingApproval,
     error,
@@ -341,6 +441,7 @@ async function runWithTaskPersistence(id, runner) {
     if (preferences !== undefined) task.preferences = preferences;
     if (understanding !== undefined) task.understanding = understanding;
     if (plan !== undefined) task.plan = plan;
+    if (progress !== undefined) task.progress = progress;
     if (result !== undefined) task.result = result;
     if (pendingApproval !== undefined) task.pendingApproval = pendingApproval;
     if (error !== undefined) task.error = error;
@@ -392,7 +493,7 @@ export async function orchestrateTaskById(req, res, next) {
 export async function executeTaskById(req, res, next) {
   try {
     const { id } = req.params;
-    const { headless = false } = req.body ?? {};
+    const { headless = false, async: runAsync = false } = req.body ?? {};
 
     if (activeExecutionPromises.has(id)) {
       return res.status(409).json({
@@ -429,7 +530,26 @@ export async function executeTaskById(req, res, next) {
         headless: Boolean(headless),
       })
     );
-    const executedTask = await trackExecutionPromise(id, execPromise);
+    const trackedPromise = trackExecutionPromise(id, execPromise);
+
+    if (runAsync) {
+      trackedPromise.catch((err) => {
+        console.error(`[Async Execute Error] ${id}:`, err?.message || err);
+      });
+      const initialTask = {
+        ...existing,
+        status: existing.understanding && existing.plan ? "running" : "planning",
+        error: null,
+      };
+      return res.status(202).json({
+        success: true,
+        async: true,
+        message: "Task execution started.",
+        task: initialTask,
+      });
+    }
+
+    const executedTask = await trackedPromise;
 
     if (!executedTask) {
       return res.status(404).json({
@@ -704,6 +824,7 @@ export async function resolveTaskApprovalById(req, res, next) {
       approved,
       comment = "",
       headless = false,
+      async: runAsync = false,
       selectedOption = null,
       providedFields = null,
     } = req.body ?? {};
@@ -725,6 +846,61 @@ export async function resolveTaskApprovalById(req, res, next) {
         : null;
 
     const { id } = req.params;
+
+    if (approved && runAsync) {
+      if (activeExecutionPromises.has(id)) {
+        return res.status(409).json({
+          success: false,
+          message: "Task execution is already in progress.",
+        });
+      }
+      const existing = await fetchTaskRecord(id);
+      if (!existing) {
+        return res.status(404).json({
+          success: false,
+          message: "Task not found.",
+        });
+      }
+      if (
+        (existing.status !== "pending_form_approval" &&
+          existing.status !== "awaiting_approval") ||
+        !existing.pendingApproval
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Task is not currently in pending form approval status.",
+        });
+      }
+
+      const execPromise = runWithTaskPersistence(id, (task, persistUpdate) =>
+        resolveTaskApproval(
+          task,
+          {
+            approved: true,
+            comment: typeof comment === "string" ? comment : "",
+            selectedOption: cleanSelectedOption,
+            providedFields: cleanProvidedFields,
+          },
+          persistUpdate,
+          { headless: Boolean(headless) }
+        )
+      );
+      trackExecutionPromise(id, execPromise).catch((err) => {
+        console.error(`[Async Approval Error] ${id}:`, err?.message || err);
+      });
+
+      return res.status(202).json({
+        success: true,
+        async: true,
+        message: "Approval granted and execution resumed.",
+        task: {
+          ...existing,
+          status: "running",
+          error: null,
+        },
+      });
+    }
+
     const execPromise = runWithTaskPersistence(id, (task, persistUpdate) =>
       resolveTaskApproval(
         task,
@@ -1002,9 +1178,13 @@ export async function resumeTaskById(req, res, next) {
 
   activeControlOps.add(id);
   let trackedPromise = null;
+  let existingRecord = null;
+  let runAsyncMode = false;
   try {
-    const { headless = false } = req.body ?? {};
+    const { headless = false, async: runAsync = false } = req.body ?? {};
+    runAsyncMode = Boolean(runAsync);
     const existing = await fetchTaskRecord(id);
+    existingRecord = existing;
     if (!existing) {
       return res.status(404).json({
         success: false,
@@ -1033,6 +1213,22 @@ export async function resumeTaskById(req, res, next) {
     return next(error);
   } finally {
     activeControlOps.delete(id);
+  }
+
+  if (runAsyncMode && trackedPromise) {
+    trackedPromise.catch((err) => {
+      console.error(`[Async Resume Error] ${id}:`, err?.message || err);
+    });
+    return res.status(202).json({
+      success: true,
+      async: true,
+      message: "Task resume started.",
+      task: {
+        ...existingRecord,
+        status: "running",
+        error: null,
+      },
+    });
   }
 
   try {

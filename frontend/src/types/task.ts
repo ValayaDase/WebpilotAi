@@ -206,6 +206,21 @@ export interface PendingApproval {
   resolvedAt: string | null;
 }
 
+export interface TaskProgress {
+  phase: string;
+  currentStepIndex: number;
+  totalSteps: number;
+  completedSteps: number;
+  currentStepLabel: string | null;
+  currentUrl: string | null;
+  cycle: number;
+  maxCycles: number;
+  completedSources: number;
+  failedSources: number;
+  partialItemsCount: number;
+  updatedAt?: string;
+}
+
 export interface Task {
   id: string;
   instruction: string;
@@ -215,7 +230,9 @@ export interface Task {
   preferences?: TaskPreferences;
   understanding?: TaskUnderstanding | null;
   plan?: TaskPlan | null;
+  progress?: TaskProgress | null;
   logs?: TaskLog[];
+  logsCount?: number;
   pendingApproval?: PendingApproval | null;
   result?: {
     status:
@@ -224,10 +241,12 @@ export interface Task {
       | "paused"
       | "stopped"
       | "pending_form_approval"
-      | "awaiting_approval";
+      | "awaiting_approval"
+      | "running";
     summary: string;
     totalCycles: number;
     recoveryAttempts?: number;
+    cyclesCount?: number;
     cycles: Array<Record<string, unknown>>;
     extractedData?: ExtractedData | null;
   } | null;

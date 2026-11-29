@@ -11,6 +11,7 @@ import type {
   PreviewTokenResponse,
   ScheduleRunResponse,
   SchedulesResponse,
+  Task,
   TaskActionResponse,
   TaskControlResponse,
   VoiceInterpretPayload,
@@ -94,8 +95,30 @@ export function submitTask(
   });
 }
 
-export function fetchTasks(): Promise<GetTasksResponse> {
-  return apiRequest<GetTasksResponse>("/api/tasks", {
+export function fetchTasks(options?: {
+  view?: "summary" | "full";
+  status?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<GetTasksResponse> {
+  const params = new URLSearchParams();
+  if (options?.view) params.set("view", options.view);
+  if (options?.status) params.set("status", options.status);
+  if (options?.q) params.set("q", options.q);
+  if (options?.limit !== undefined) params.set("limit", String(options.limit));
+  if (options?.offset !== undefined) params.set("offset", String(options.offset));
+  const qs = params.toString();
+  return apiRequest<GetTasksResponse>(`/api/tasks${qs ? `?${qs}` : ""}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export function fetchTaskById(
+  taskId: string
+): Promise<{ success: boolean; task: Task }> {
+  return apiRequest<{ success: boolean; task: Task }>(`/api/tasks/${taskId}`, {
     method: "GET",
     cache: "no-store",
   });
@@ -109,17 +132,18 @@ export function orchestrateTask(taskId: string): Promise<TaskActionResponse> {
 
 export function executeTask(
   taskId: string,
-  headless = false
+  headless = false,
+  runAsync = false
 ): Promise<TaskActionResponse> {
   return apiRequest<TaskActionResponse>(`/api/tasks/${taskId}/execute`, {
     method: "POST",
-    body: JSON.stringify({ headless }),
+    body: JSON.stringify({ headless, ...(runAsync ? { async: true } : {}) }),
   });
 }
 
 export function submitTaskApproval(
   taskId: string,
-  payload: ApprovalPayload
+  payload: ApprovalPayload & { async?: boolean }
 ): Promise<TaskActionResponse> {
   return apiRequest<TaskActionResponse>(`/api/tasks/${taskId}/approval`, {
     method: "POST",
@@ -135,11 +159,12 @@ export function pauseTask(taskId: string): Promise<TaskControlResponse> {
 
 export function resumeTask(
   taskId: string,
-  headless = false
+  headless = false,
+  runAsync = false
 ): Promise<TaskControlResponse> {
   return apiRequest<TaskControlResponse>(`/api/tasks/${taskId}/resume`, {
     method: "POST",
-    body: JSON.stringify({ headless }),
+    body: JSON.stringify({ headless, ...(runAsync ? { async: true } : {}) }),
   });
 }
 

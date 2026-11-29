@@ -3,8 +3,8 @@ import WebSocket, { WebSocketServer } from "ws";
 
 const SESSION_RETENTION_MS = 15 * 60_000;
 const MAX_CACHED_SESSIONS = 20;
-const MIN_FRAME_INTERVAL_MS = 45;
-const TARGET_SYNC_INTERVAL_MS = 1200;
+const MIN_FRAME_INTERVAL_MS = 110;
+const TARGET_SYNC_INTERVAL_MS = 1400;
 
 const SENSITIVE_URL_PARAM_PATTERN =
   /^(access_token|id_token|refresh_token|token|code|password|pass|secret|api_key|apikey|auth|authorization|session|sid|cookie|jwt)$/i;
@@ -312,10 +312,10 @@ async function attachToTarget(session, target) {
         await sendCdpCommand(session, "Page.enable");
         await sendCdpCommand(session, "Page.startScreencast", {
           format: "jpeg",
-          quality: 75,
+          quality: 70,
           maxWidth: 1280,
           maxHeight: 800,
-          everyNthFrame: 1,
+          everyNthFrame: 2,
         });
 
         if (session.state === "launching") {
