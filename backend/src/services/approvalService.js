@@ -1,19 +1,131 @@
 const FINAL_SUBMIT_OR_CHECKOUT_KEYWORDS =
   /\b(checkout|place\s*order|complete\s*order|complete\s*purchase|pay\s*now|payment|purchase|buy\s*now|confirm\s*order|submit\s*order|proceed\s*to\s*pay|submit|apply\s*now|confirm|send\s*application|register|delete\s*account|remove\s*account|bank\s*transfer|wire\s*transfer|finish|finalize)\b/i;
 
+const EXPLICIT_NON_AUTH_SENSITIVE_KEYWORDS =
+  /\b(checkout|place\s*order|complete\s*order|complete\s*purchase|pay\s*now|payment|purchase|buy\s*now|confirm\s*order|submit\s*order|proceed\s*to\s*pay|apply\s*now|send\s*application|delete\s*account|remove\s*account|bank\s*transfer|wire\s*transfer|finish|finalize)\b/i;
+
 const AUTH_KEYWORDS =
-  /\b(sign\s*in|log\s*in|login|password|otp|create\s*account)\b/i;
+  /\b(sign\s*in|log\s*in|login|sign\s*on|log\s*on|authenticate|password|otp|passcode|2fa|mfa|create\s*account)\b/i;
 
 const CART_OR_SEARCH_KEYWORDS =
   /\b(add\s*to\s*cart|cart|search|filter|quantity|qty|compare|sort|wishlist)\b/i;
 
-function collectInspectedText(args) {
-  const parts = [args.element, args.text, args.key, args.url];
+const AUTH_URL_PATTERN =
+  /(?:^|\/)(login|signin|sign-in|log-in|auth|sso|oauth|authenticate|session\/new|wp-login)(?:[/?#.]|$)/i;
+
+const PASSWORD_INPUT_PATTERN =
+  /textbox\s+"[^"]*(?:password|passcode|pin)[^"]*"/i;
+
+const LOGIN_UI_PATTERN =
+  /\b(sign\s*in|log\s*in|login|username|email|password|forgot\s+password)\b/i;
+
+const CAPTCHA_PATTERN =
+  /\b(captcha|recaptcha|hcaptcha|turnstile|verify\s+you\s+are\s+human|i'?m\s+not\s+a\s+robot|human\s+verification)\b/i;
+
+const MFA_PATTERN =
+  /\b(two[-\s]?factor|2fa|multi[-\s]?factor|mfa|verification\s+code|authenticator\s+app|enter\s+(?:the\s+)?(?:otp|code|pin)|one[-\s]?time\s+password|sms\s+code)\b/i;
+
+const SESSION_EXPIRED_PATTERN =
+  /\b(session\s+(?:has\s+)?expired|your\s+session\s+(?:has\s+)?timed\s+out|please\s+log\s*in\s+again|re-?authenticate\s+to\s+continue|token\s+expired)\b/i;
+
+const LOGIN_ERROR_PATTERN =
+  /\b(invalid\s+(?:username|email|password|credentials|login)|(?:username|email|password)\s+is\s+invalid|incorrect\s+(?:username|email|password|credentials)|wrong\s+(?:username|password)|authentication\s+failed|login\s+failed|sign[-\s]?in\s+failed|do(?:es)?\s+not\s+match\s+any\s+user|account\s+(?:is\s+)?locked|too\s+many\s+failed\s+(?:login|sign[-\s]?in)\s+attempts)\b/i;
+
+/**
+ * Masks sensitive credentials inside task preferences before sending to LLMs.
+ */
+export function sanitizePreferencesForPrompt(preferences = {}) {
+  const safe = { ...(preferences ?? {}) };
+  if (safe.testAccount && typeof safe.testAccount === "object") {
+    const acct = safe.testAccount;
+    safe.testAccount = {
+      username: acct.username || "",
+      passwordHint: acct.password
+        ? `Available in secret placeholder "{{TEST_PASSWORD}}"`
+        : "Not provided",
+    };
+  }
+  return safe;
+}
+
+const INTERACTIVE_UI_LINE_PATTERN =
+  /^\s*-\s*(?:heading|button|checkbox|radio|textbox|combobox|dialog|alert|alertdialog|status|iframe|img|link|label|banner|region|main|form)\b|^\s*Page Title:/i;
+
+function extractInteractiveChallengeLines(snapshotText = "") {
+  return String(snapshotText)
+    .split("\n")
+    .filter((line) => line.length <= 240 && INTERACTIVE_UI_LINE_PATTERN.test(line))
+    .join("\n");
+}
+
+/**
+ * Checks generically from page URL and ARIA snapshot whether the browser is on a login/auth page.
+ */
+export function isLoginPageObservation(observation = {}) {
+  const url = String(observation.pageUrl ?? "");
+  const snapshot = String(observation.snapshotText ?? "");
+  const hasPasswordField = PASSWORD_INPUT_PATTERN.test(snapshot);
+  if (hasPasswordField) {
+    return true;
+  }
+  return AUTH_URL_PATTERN.test(url) && LOGIN_UI_PATTERN.test(snapshot);
+}
+
+/**
+ * Detects generic authentication blockers/challenges (CAPTCHA, MFA, expired session, or login error).
+ * Evaluates interactive challenge widgets/headings/alerts rather than unrelated body paragraphs.
+ */
+export function detectAuthChallenge(observation = {}) {
+  const snapshot = String(observation.snapshotText ?? "");
+  if (!snapshot) return null;
+
+  const isAuthPage = isLoginPageObservation(observation);
+  const interactiveLines = extractInteractiveChallengeLines(snapshot);
+  const scopedText = isAuthPage && snapshot.length < 8000 ? snapshot : interactiveLines;
+  if (!scopedText) return null;
+
+  const captchaMatch = scopedText.match(CAPTCHA_PATTERN);
+  if (captchaMatch) {
+    return { type: "captcha", matchedText: captchaMatch[0] };
+  }
+
+  const mfaMatch = scopedText.match(MFA_PATTERN);
+  if (mfaMatch) {
+    return { type: "mfa", matchedText: mfaMatch[0] };
+  }
+
+  const errorMatch = scopedText.match(LOGIN_ERROR_PATTERN);
+  if (errorMatch) {
+    return { type: "login_error", matchedText: errorMatch[0] };
+  }
+
+  const expiredMatch = scopedText.match(SESSION_EXPIRED_PATTERN);
+  if (expiredMatch) {
+    return { type: "session_expired", matchedText: expiredMatch[0] };
+  }
+
+  return null;
+}
+
+const TEXTAREA_OR_SEARCH_ELEMENT_PATTERN =
+  /\b(search|query|prompt|instruction|task|comment|note|message|description|textarea|editor|find)\b/i;
+
+function collectInspectedText(toolName, args) {
+  const parts = [args.element, args.key, args.url];
+
+  // Include args.text ONLY when submitting directly via non-search/non-prompt input
+  if (
+    toolName === "browser_type" &&
+    args.submit === true &&
+    !TEXTAREA_OR_SEARCH_ELEMENT_PATTERN.test(String(args.element ?? ""))
+  ) {
+    parts.push(args.text);
+  }
 
   if (Array.isArray(args.fields)) {
     for (const field of args.fields) {
       if (field && typeof field === "object") {
-        parts.push(field.name, field.element, field.value);
+        parts.push(field.name, field.element);
       }
     }
   }
@@ -36,7 +148,7 @@ function collectInspectedText(args) {
  * }} decision
  * @param {{ preferences?: Record<string, unknown> }} [taskContext]
  */
-export function assessActionRisk(decision, taskContext = {}) {
+export function assessActionRisk(decision, taskContext = {}, observation = {}) {
   const toolName = decision.toolName ?? "";
   const args = decision.actionArgs ?? {};
   const preferences = taskContext.preferences ?? {};
@@ -60,9 +172,28 @@ export function assessActionRisk(decision, taskContext = {}) {
     "browser_select_option",
   ]);
 
-  const inspectedText = collectInspectedText(args);
-  const isCartOrSearch = CART_OR_SEARCH_KEYWORDS.test(inspectedText);
+  const inspectedText = collectInspectedText(toolName, args);
+  const isCartOrSearch =
+    CART_OR_SEARCH_KEYWORDS.test(inspectedText) ||
+    TEXTAREA_OR_SEARCH_ELEMENT_PATTERN.test(String(args.element ?? ""));
   const isAuthOnly = AUTH_KEYWORDS.test(inspectedText);
+  const isOnLoginPage = isLoginPageObservation(observation);
+  const isExplicitNonAuthSensitive =
+    EXPLICIT_NON_AUTH_SENSITIVE_KEYWORDS.test(inspectedText);
+  const isAuthorizedTestLoginSubmit =
+    hasTestAccount &&
+    (isAuthOnly || isOnLoginPage) &&
+    !isExplicitNonAuthSensitive &&
+    !isCartOrSearch;
+
+  // 0. Typing without submit into an input/textarea is preparation, not submission
+  if (toolName === "browser_type" && args.submit !== true) {
+    return {
+      requiresApproval: false,
+      riskLevel: "low",
+      reason: null,
+    };
+  }
 
   // 1. Always pause before form submission, checkout, payment, or order placement
   const submitOrCheckoutMatch = inspectedText.match(
@@ -70,6 +201,7 @@ export function assessActionRisk(decision, taskContext = {}) {
   );
   if (
     submitOrCheckoutMatch &&
+    !isAuthorizedTestLoginSubmit &&
     !(
       isCartOrSearch &&
       !/checkout|pay|order|submit|finish|finalize|purchase/i.test(
@@ -84,13 +216,13 @@ export function assessActionRisk(decision, taskContext = {}) {
     };
   }
 
-  // Also catch pressing Enter / typing with submit:true unless it's clearly a search bar
+  // Also catch pressing Enter / typing with submit:true unless it's clearly a search bar or authorized test login
   if (
     ((toolName === "browser_type" && args.submit === true) ||
       (toolName === "browser_press_key" &&
         String(args.key ?? "").toLowerCase() === "enter")) &&
     !isCartOrSearch &&
-    !(hasTestAccount && isAuthOnly)
+    !isAuthorizedTestLoginSubmit
   ) {
     return {
       requiresApproval: true,
@@ -101,7 +233,7 @@ export function assessActionRisk(decision, taskContext = {}) {
 
   // 2. If LLM explicitly flagged approval (unless it's routine cart/search or allowed test-account login)
   if (decision.requiresApproval) {
-    if (hasTestAccount && isAuthOnly) {
+    if (isAuthorizedTestLoginSubmit) {
       return { requiresApproval: false, riskLevel: "low", reason: null };
     }
     if (isCartOrSearch && !submitOrCheckoutMatch) {
@@ -125,11 +257,11 @@ export function assessActionRisk(decision, taskContext = {}) {
 
   // 3. Pause on authentication unless user explicitly enabled test account login
   const authMatch = inspectedText.match(AUTH_KEYWORDS);
-  if (authMatch && !hasTestAccount) {
+  if ((authMatch || (isOnLoginPage && /\b(continue|next|submit|access|enter)\b/i.test(inspectedText))) && !hasTestAccount) {
     return {
       requiresApproval: true,
       riskLevel: "high",
-      reason: `Authentication step detected ("${authMatch[0]}") without test-account auto-login enabled.`,
+      reason: `Authentication step detected ("${authMatch?.[0] || "Login"}") without test-account auto-login enabled.`,
     };
   }
 

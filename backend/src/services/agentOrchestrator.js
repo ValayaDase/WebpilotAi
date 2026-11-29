@@ -1,7 +1,11 @@
 import { understandTask } from "./taskUnderstandingService.js";
 import { createTaskPlan } from "./taskPlannerService.js";
 import {
+  acquireTaskControlAbort,
+  clearTaskControlSignal,
   closePausedBrowserSession,
+  getTaskControlSignal,
+  hasPausedUserSession,
   runObserveDecideActVerifyLoop,
 } from "./agentLoopService.js";
 import { extractStructuredData } from "./dataExtractorService.js";
@@ -21,17 +25,21 @@ import { extractStructuredData } from "./dataExtractorService.js";
  * }) => Promise<Record<string, unknown>>} persistUpdate
  */
 export async function orchestrateTask(task, persistUpdate) {
+  clearTaskControlSignal(task.id);
+
   let latestTask = await persistUpdate({
     status: "planning",
     error: null,
     logMessage: "Agent orchestration started.",
   });
 
+  const { signal: planSignal, release } = acquireTaskControlAbort(task.id);
   try {
     // 1. Understand the user's natural-language instruction
     const understandingResult = await understandTask(
       task.instruction,
-      task.preferences ?? {}
+      task.preferences ?? {},
+      { signal: planSignal }
     );
 
     latestTask = await persistUpdate({
@@ -39,8 +47,28 @@ export async function orchestrateTask(task, persistUpdate) {
       logMessage: `Task understood (${understandingResult.structured.taskType}).`,
     });
 
+    const signalAfterUnderstand = getTaskControlSignal(task.id);
+    if (signalAfterUnderstand === "stop") {
+      clearTaskControlSignal(task.id);
+      return persistUpdate({
+        status: "stopped",
+        error: null,
+        logMessage: "Task stopped by user during planning.",
+      });
+    }
+    if (signalAfterUnderstand === "pause") {
+      clearTaskControlSignal(task.id);
+      return persistUpdate({
+        status: "paused",
+        error: null,
+        logMessage: "Task paused by user during planning.",
+      });
+    }
+
     // 2. Build an ordered execution plan from the structured understanding
-    const planResult = await createTaskPlan(understandingResult);
+    const planResult = await createTaskPlan(understandingResult, {
+      signal: planSignal,
+    });
 
     latestTask = await persistUpdate({
       plan: planResult.plan,
@@ -50,6 +78,24 @@ export async function orchestrateTask(task, persistUpdate) {
 
     return latestTask;
   } catch (error) {
+    const ctrlSignal = getTaskControlSignal(task.id);
+    if (ctrlSignal === "stop") {
+      clearTaskControlSignal(task.id);
+      return persistUpdate({
+        status: "stopped",
+        error: null,
+        logMessage: "Task stopped by user during planning.",
+      });
+    }
+    if (ctrlSignal === "pause") {
+      clearTaskControlSignal(task.id);
+      return persistUpdate({
+        status: "paused",
+        error: null,
+        logMessage: "Task paused by user during planning.",
+      });
+    }
+
     await persistUpdate({
       status: "failed",
       error: error.message || "Orchestration failed.",
@@ -57,6 +103,8 @@ export async function orchestrateTask(task, persistUpdate) {
     });
 
     throw error;
+  } finally {
+    release();
   }
 }
 
@@ -65,10 +113,31 @@ export async function orchestrateTask(task, persistUpdate) {
  * using the Observe -> Decide -> Act -> Verify loop.
  */
 export async function executeTaskWithBrowser(task, persistUpdate, options = {}) {
+  clearTaskControlSignal(task.id);
   let workingTask = task;
 
   if (!workingTask.understanding || !workingTask.plan) {
     workingTask = await orchestrateTask(workingTask, persistUpdate);
+    if (workingTask.status === "stopped" || workingTask.status === "paused") {
+      return workingTask;
+    }
+    const postPlanSignal = getTaskControlSignal(workingTask.id);
+    if (postPlanSignal === "stop") {
+      clearTaskControlSignal(workingTask.id);
+      return persistUpdate({
+        status: "stopped",
+        error: null,
+        logMessage: "Task stopped by user before browser launch.",
+      });
+    }
+    if (postPlanSignal === "pause") {
+      clearTaskControlSignal(workingTask.id);
+      return persistUpdate({
+        status: "paused",
+        error: null,
+        logMessage: "Task paused by user after planning.",
+      });
+    }
   }
 
   await persistUpdate({
@@ -76,15 +145,24 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
     error: null,
     logMessage: options.approvedAction
       ? "Resuming browser execution after human approval."
+      : options.resumeFromUserPause
+      ? "Resuming paused task execution in existing browser session."
       : "Starting browser execution (Observe -> Decide -> Act -> Verify).",
   });
+
+  const requiresDeepWorkflow = Boolean(
+    workingTask.understanding?.requiresMultipleSites ||
+      workingTask.understanding?.requiresComparison ||
+      workingTask.understanding?.requiresApplicationOrForm
+  );
 
   try {
     const loopResult = await runObserveDecideActVerifyLoop(workingTask, {
       headless: options.headless ?? false,
-      maxCycles: options.maxCycles ?? 20,
+      maxCycles: options.maxCycles ?? (requiresDeepWorkflow ? 26 : 20),
       approvedAction: options.approvedAction ?? null,
       approvedReason: options.approvedReason ?? "",
+      resumeFromUserPause: Boolean(options.resumeFromUserPause),
       previousCycles: options.previousCycles ?? [],
       onCycleLog: async (message) => {
         await persistUpdate({ logMessage: message });
@@ -92,6 +170,31 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
     });
 
     const { observations, pendingApproval, ...publicLoopResult } = loopResult;
+
+    if (loopResult.status === "paused") {
+      return persistUpdate({
+        status: "paused",
+        result: {
+          ...publicLoopResult,
+          extractedData: null,
+        },
+        error: null,
+        logMessage: "Task paused by user.",
+      });
+    }
+
+    if (loopResult.status === "stopped") {
+      return persistUpdate({
+        status: "stopped",
+        pendingApproval: workingTask.pendingApproval ?? null,
+        result: {
+          ...publicLoopResult,
+          extractedData: null,
+        },
+        error: null,
+        logMessage: "Task stopped by user.",
+      });
+    }
 
     if (
       loopResult.status === "pending_form_approval" ||
@@ -112,12 +215,18 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
     let extractedData = null;
 
     if (loopResult.status === "completed") {
+      const { signal: extractSignal, release: releaseExtract } =
+        acquireTaskControlAbort(workingTask.id);
       try {
         const extraction = await extractStructuredData({
           instruction: workingTask.instruction,
           preferences: workingTask.preferences ?? {},
+          understanding: workingTask.understanding ?? null,
           observations,
           rawSummary: loopResult.summary,
+          cycles: loopResult.cycles ?? [],
+          pendingApproval: workingTask.pendingApproval ?? null,
+          signal: extractSignal,
         });
         extractedData = extraction.extractedData;
 
@@ -125,9 +234,23 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
           logMessage: `Extracted and validated ${extractedData.totalFound} structured item(s).`,
         });
       } catch (extractError) {
+        if (getTaskControlSignal(workingTask.id) === "stop") {
+          clearTaskControlSignal(workingTask.id);
+          return persistUpdate({
+            status: "stopped",
+            result: {
+              ...publicLoopResult,
+              extractedData: null,
+            },
+            error: null,
+            logMessage: "Task stopped by user.",
+          });
+        }
         await persistUpdate({
           logMessage: `Data extraction skipped: ${extractError.message}`,
         });
+      } finally {
+        releaseExtract();
       }
     }
 
@@ -144,6 +267,14 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
 
     return finalTask;
   } catch (error) {
+    if (getTaskControlSignal(workingTask.id) === "stop") {
+      clearTaskControlSignal(workingTask.id);
+      return persistUpdate({
+        status: "stopped",
+        error: null,
+        logMessage: "Task stopped by user.",
+      });
+    }
     await persistUpdate({
       status: "failed",
       error: error.message || "Browser execution failed.",
@@ -153,6 +284,8 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
   }
 }
 
+const activeApprovalResolutions = new Set();
+
 /**
  * Resolves a pending human approval request:
  * - If rejected: marks task as failed and logs rejection.
@@ -160,7 +293,7 @@ export async function executeTaskWithBrowser(task, persistUpdate, options = {}) 
  */
 export async function resolveTaskApproval(
   task,
-  { approved, comment = "" },
+  { approved, comment = "", selectedOption = null, providedFields = null },
   persistUpdate,
   options = {}
 ) {
@@ -176,36 +309,151 @@ export async function resolveTaskApproval(
     throw error;
   }
 
-  const resolvedApproval = {
-    ...task.pendingApproval,
-    decision: approved ? "approved" : "rejected",
-    comment: comment.trim() || null,
-    resolvedAt: new Date().toISOString(),
-  };
-
-  if (!approved) {
-    await closePausedBrowserSession(task.id);
-    return persistUpdate({
-      status: "failed",
-      pendingApproval: resolvedApproval,
-      error: `Sensitive action rejected by user${comment ? `: ${comment}` : "."}`,
-      logMessage: `Human approval rejected${comment ? `: ${comment}` : "."}`,
-    });
+  if (activeApprovalResolutions.has(task.id)) {
+    const error = new Error(
+      "Approval resolution is already in progress for this task."
+    );
+    error.status = 409;
+    throw error;
   }
 
-  const updatedTask = await persistUpdate({
-    pendingApproval: resolvedApproval,
-    logMessage: `Human approval granted for ${resolvedApproval.action.tool}. Resuming execution.`,
-  });
+  activeApprovalResolutions.add(task.id);
 
-  return executeTaskWithBrowser(
-    { ...updatedTask, preferences: task.preferences ?? updatedTask.preferences },
-    persistUpdate,
-    {
-      headless: options.headless ?? false,
-      approvedAction: resolvedApproval.action,
-      approvedReason: resolvedApproval.reason ?? "",
-      previousCycles: task.result?.cycles ?? [],
+  try {
+    const resolvedApproval = {
+      ...task.pendingApproval,
+      decision: approved ? "approved" : "rejected",
+      comment: comment.trim() || null,
+      ...(selectedOption ? { selectedOption } : {}),
+      resolvedAt: new Date().toISOString(),
+    };
+
+    if (!approved) {
+      await closePausedBrowserSession(task.id);
+      return persistUpdate({
+        status: "failed",
+        pendingApproval: resolvedApproval,
+        error: `Sensitive action rejected by user${comment ? `: ${comment}` : "."}`,
+        logMessage: `Human approval rejected${comment ? `: ${comment}` : "."}`,
+      });
     }
-  );
+
+    const updatedPreferences = { ...(task.preferences ?? {}) };
+    const cleanProvidedFields = {};
+    if (providedFields && typeof providedFields === "object") {
+      for (const [key, value] of Object.entries(providedFields)) {
+        if (typeof value === "string" && value.trim().length > 0) {
+          cleanProvidedFields[key] = value.trim();
+        }
+      }
+    }
+
+    if (selectedOption && typeof selectedOption === "object") {
+      updatedPreferences.selectedOption = selectedOption;
+    }
+    if (Object.keys(cleanProvidedFields).length > 0) {
+      updatedPreferences.userProfile = {
+        ...(typeof updatedPreferences.userProfile === "object" &&
+        updatedPreferences.userProfile !== null
+          ? updatedPreferences.userProfile
+          : {}),
+        ...cleanProvidedFields,
+      };
+    }
+
+    const summaryExtras = [];
+    if (selectedOption?.title) {
+      summaryExtras.push(`Selected: "${selectedOption.title}"`);
+    }
+    if (Object.keys(cleanProvidedFields).length > 0) {
+      summaryExtras.push(
+        `Fields provided: ${Object.keys(cleanProvidedFields).join(", ")}`
+      );
+    }
+
+    const updatedTask = await persistUpdate({
+      preferences: updatedPreferences,
+      pendingApproval: resolvedApproval,
+      logMessage: `Human approval granted for ${resolvedApproval.action.tool}${
+        summaryExtras.length ? ` (${summaryExtras.join("; ")})` : ""
+      }. Resuming execution.`,
+    });
+
+    const effectiveAction =
+      resolvedApproval.action?.tool === "user_input_resolved"
+        ? {
+            tool: "user_input_resolved",
+            args: {
+              approvalKind:
+                resolvedApproval.approvalKind ||
+                resolvedApproval.action?.args?.approvalKind ||
+                "confirm_action",
+              selectedOption: selectedOption ?? null,
+              providedFields:
+                Object.keys(cleanProvidedFields).length > 0
+                  ? cleanProvidedFields
+                  : null,
+            },
+          }
+        : resolvedApproval.action;
+
+    return await executeTaskWithBrowser(
+      { ...updatedTask, preferences: updatedPreferences },
+      persistUpdate,
+      {
+        headless: options.headless ?? false,
+        approvedAction: effectiveAction,
+        approvedReason: resolvedApproval.reason ?? "",
+        previousCycles: task.result?.cycles ?? [],
+      }
+    );
+  } finally {
+    activeApprovalResolutions.delete(task.id);
+  }
+}
+
+const activeTaskResumes = new Set();
+
+/**
+ * Resumes a user-paused task from the exact step in its preserved browser session.
+ */
+export async function resumePausedTask(task, persistUpdate, options = {}) {
+  if (task.status !== "paused") {
+    const error = new Error(
+      task.status === "pending_form_approval" || task.status === "awaiting_approval"
+        ? "Task is awaiting HITL approval. Please use Approve & Submit or Reject."
+        : `Task cannot be resumed from status "${task.status}".`
+    );
+    error.status = 400;
+    throw error;
+  }
+
+  if (activeTaskResumes.has(task.id)) {
+    const error = new Error("Task resume is already in progress.");
+    error.status = 409;
+    throw error;
+  }
+
+  activeTaskResumes.add(task.id);
+  try {
+    const hasSession = hasPausedUserSession(task.id);
+    const hasCycles =
+      Array.isArray(task.result?.cycles) && task.result.cycles.length > 0;
+
+    if (!hasSession && hasCycles) {
+      const err = new Error(
+        "Paused browser session is no longer active (server restarted or browser closed). Please start a new run."
+      );
+      err.status = 409;
+      throw err;
+    }
+
+    return await executeTaskWithBrowser(task, persistUpdate, {
+      headless: options.headless ?? false,
+      resumeFromUserPause: hasSession,
+      previousCycles: task.result?.cycles ?? [],
+    });
+  } finally {
+    activeTaskResumes.delete(task.id);
+  }
 }

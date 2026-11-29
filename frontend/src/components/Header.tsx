@@ -1,6 +1,8 @@
 "use client";
 
 import { BellRing, Menu, Settings, User } from "lucide-react";
+import type { AppNotification } from "@/types/task";
+import { NotificationBell } from "./NotificationCenter";
 
 export type SystemHealthState = "checking" | "ready" | "offline";
 
@@ -9,6 +11,10 @@ interface HeaderProps {
   healthState: SystemHealthState;
   pendingApprovalCount?: number;
   onReviewApprovals?: () => void;
+  notifications?: AppNotification[];
+  onMarkAllNotificationsRead?: () => void;
+  onClearNotifications?: () => void;
+  onSelectNotification?: (notification: AppNotification) => void;
   onOpenMobileMenu: () => void;
   onOpenSettings: () => void;
 }
@@ -18,6 +24,10 @@ export function Header({
   healthState,
   pendingApprovalCount = 0,
   onReviewApprovals,
+  notifications = [],
+  onMarkAllNotificationsRead = () => {},
+  onClearNotifications = () => {},
+  onSelectNotification = () => {},
   onOpenMobileMenu,
   onOpenSettings,
 }: HeaderProps) {
@@ -81,6 +91,13 @@ export function Header({
           />
           <span>{statusConfig.label}</span>
         </div>
+
+        <NotificationBell
+          notifications={notifications}
+          onMarkAllRead={onMarkAllNotificationsRead}
+          onClearAll={onClearNotifications}
+          onSelectNotification={onSelectNotification}
+        />
 
         <button
           type="button"

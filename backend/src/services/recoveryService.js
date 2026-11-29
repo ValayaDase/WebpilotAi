@@ -1,5 +1,25 @@
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms, signal) {
+  if (!signal) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  if (signal.aborted) {
+    const abortErr = new Error("Operation aborted.");
+    abortErr.name = "AbortError";
+    return Promise.reject(abortErr);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      const abortErr = new Error("Operation aborted.");
+      abortErr.name = "AbortError";
+      reject(abortErr);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function parseRetryDelaySeconds(message = "") {
@@ -12,6 +32,20 @@ function parseRetryDelaySeconds(message = "") {
  * @param {unknown} error
  */
 export function classifyError(error) {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    (error.name === "AbortError" || error?.cause?.name === "AbortError")
+  ) {
+    return {
+      category: "ABORTED",
+      status: 499,
+      retryable: false,
+      retryDelayMs: null,
+      cleanMessage: "Operation aborted.",
+    };
+  }
+
   const status =
     typeof error === "object" && error !== null && "status" in error
       ? Number(error.status)
@@ -62,24 +96,37 @@ export function classifyError(error) {
 
 /**
  * Retries transient async operations with exponential backoff.
- * Fails fast on non-retryable client/quota errors with a clean message.
+ * Fails fast on non-retryable client/quota errors or aborts with a clean message.
  *
  * @template T
  * @param {() => Promise<T>} operation
- * @param {{ maxRetries?: number, baseDelayMs?: number }} [options]
+ * @param {{ maxRetries?: number, baseDelayMs?: number, signal?: AbortSignal }} [options]
  * @returns {Promise<T>}
  */
 export async function withRetry(operation, options = {}) {
   const maxRetries = options.maxRetries ?? 2;
   const baseDelayMs = options.baseDelayMs ?? 1000;
+  const signal = options.signal;
 
   let lastError;
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    if (signal?.aborted) {
+      const abortErr = new Error("Operation aborted.");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+
     try {
       return await operation();
     } catch (error) {
       lastError = error;
+      if (signal?.aborted || error?.name === "AbortError") {
+        const abortErr = new Error("Operation aborted.");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+
       const info = classifyError(error);
 
       if (!info.retryable || attempt === maxRetries) {
@@ -90,7 +137,7 @@ export async function withRetry(operation, options = {}) {
       }
 
       const waitMs = info.retryDelayMs ?? baseDelayMs * (attempt + 1);
-      await sleep(waitMs);
+      await sleep(waitMs, signal);
     }
   }
 

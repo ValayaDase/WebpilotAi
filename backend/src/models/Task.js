@@ -5,9 +5,11 @@ export const TASK_STATUSES = [
   "planning",
   "planned",
   "running",
+  "paused",
   "pending_form_approval",
   "awaiting_approval",
   "completed",
+  "stopped",
   "failed",
 ];
 

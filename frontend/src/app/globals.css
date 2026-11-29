@@ -39,3 +39,80 @@ body {
   background-color: #C4A484;
   color: #2B211B;
 }
+
+@keyframes wp-target-lock {
+  0% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes wp-sonar-ring {
+  0% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  70% {
+    opacity: 0.25;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.1);
+  }
+}
+
+@keyframes wp-scan-beam {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  80% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateY(220%);
+    opacity: 0;
+  }
+}
+
+@keyframes wp-cursor-press {
+  0%,
+  100% {
+    transform: translate(-3px, -3px) scale(1);
+  }
+  50% {
+    transform: translate(0px, 0px) scale(0.88);
+  }
+}
+
+.wp-target-lock {
+  animation: wp-target-lock 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.wp-sonar-ring {
+  animation: wp-sonar-ring 1.25s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.wp-scan-beam {
+  animation: wp-scan-beam 1.35s ease-in-out infinite;
+}
+
+.wp-cursor-press {
+  animation: wp-cursor-press 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wp-target-lock,
+  .wp-sonar-ring,
+  .wp-scan-beam,
+  .wp-cursor-press {
+    animation: none;
+  }
+}

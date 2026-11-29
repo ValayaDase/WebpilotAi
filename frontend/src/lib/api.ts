@@ -7,9 +7,14 @@ import type {
   CreateTaskResponse,
   GetTasksResponse,
   HealthResponse,
+  PreviewSnapshotResponse,
+  PreviewTokenResponse,
   ScheduleRunResponse,
   SchedulesResponse,
   TaskActionResponse,
+  TaskControlResponse,
+  VoiceInterpretPayload,
+  VoiceInterpretResponse,
 } from "@/types/task";
 
 const API_BASE_URL = (
@@ -122,6 +127,37 @@ export function submitTaskApproval(
   });
 }
 
+export function pauseTask(taskId: string): Promise<TaskControlResponse> {
+  return apiRequest<TaskControlResponse>(`/api/tasks/${taskId}/pause`, {
+    method: "POST",
+  });
+}
+
+export function resumeTask(
+  taskId: string,
+  headless = false
+): Promise<TaskControlResponse> {
+  return apiRequest<TaskControlResponse>(`/api/tasks/${taskId}/resume`, {
+    method: "POST",
+    body: JSON.stringify({ headless }),
+  });
+}
+
+export function stopTask(taskId: string): Promise<TaskControlResponse> {
+  return apiRequest<TaskControlResponse>(`/api/tasks/${taskId}/stop`, {
+    method: "POST",
+  });
+}
+
+export function interpretVoiceInput(
+  payload: VoiceInterpretPayload
+): Promise<VoiceInterpretResponse> {
+  return apiRequest<VoiceInterpretResponse>("/api/tasks/voice/interpret", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function fetchSchedules(): Promise<SchedulesResponse> {
   return apiRequest<SchedulesResponse>("/api/schedules", {
     method: "GET",
@@ -164,5 +200,35 @@ export function runScheduleNow(
     method: "POST",
     body: JSON.stringify({ wait }),
   });
+}
+
+export function requestPreviewToken(
+  taskId: string
+): Promise<PreviewTokenResponse> {
+  return apiRequest<PreviewTokenResponse>(`/api/tasks/${taskId}/preview-token`, {
+    method: "POST",
+  });
+}
+
+export function fetchPreviewSnapshot(
+  taskId: string,
+  token: string
+): Promise<PreviewSnapshotResponse> {
+  return apiRequest<PreviewSnapshotResponse>(
+    `/api/tasks/${taskId}/preview-snapshot`,
+    {
+      method: "GET",
+      cache: "no-store",
+      headers: {
+        "x-preview-token": token,
+      },
+    }
+  );
+}
+
+export function getPreviewWebSocketUrl(taskId: string, token: string): string {
+  const wsBase = API_BASE_URL.replace(/^http/i, "ws");
+  const params = new URLSearchParams({ taskId, token });
+  return `${wsBase}/ws/preview?${params.toString()}`;
 }
 

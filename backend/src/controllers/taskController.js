@@ -7,7 +7,13 @@ import {
   executeTaskWithBrowser,
   orchestrateTask,
   resolveTaskApproval,
+  resumePausedTask,
 } from "../services/agentOrchestrator.js";
+import {
+  closePausedBrowserSession,
+  requestTaskPause,
+  requestTaskStop,
+} from "../services/agentLoopService.js";
 import { runWithTools } from "../services/geminiService.js";
 import {
   executeLiveTool,
@@ -19,9 +25,35 @@ import { McpClientService } from "../services/mcpClientService.js";
 import { createPlaywrightMcpClient } from "../services/playwrightMcpService.js";
 import { runBrowserAutomation } from "../services/browserAutomationService.js";
 import { extractStructuredData } from "../services/dataExtractorService.js";
+import {
+  finalizePreviewSession,
+  getPreviewSnapshot,
+  issuePreviewToken,
+  validatePreviewToken,
+} from "../services/browserPreviewService.js";
+import { interpretVoiceInput } from "../services/voiceService.js";
 
 // In-memory store used when MongoDB is not configured or connected.
 const inMemoryTasks = [];
+const activeExecutionPromises = new Map();
+const activeControlOps = new Set();
+
+async function fetchTaskRecord(id) {
+  if (isDatabaseConnected()) {
+    const doc = await Task.findOne({ taskId: id }).exec();
+    return doc ? doc.toJSON() : null;
+  }
+  return inMemoryTasks.find((item) => item.id === id) ?? null;
+}
+
+function trackExecutionPromise(id, promise) {
+  activeExecutionPromises.set(id, promise);
+  return promise.finally(() => {
+    if (activeExecutionPromises.get(id) === promise) {
+      activeExecutionPromises.delete(id);
+    }
+  });
+}
 
 function normalizePreferences(preferences) {
   if (preferences === undefined) {
@@ -254,6 +286,7 @@ async function runWithTaskPersistence(id, runner) {
 
     const persistUpdate = async ({
       status,
+      preferences,
       understanding,
       plan,
       result,
@@ -262,10 +295,17 @@ async function runWithTaskPersistence(id, runner) {
       logMessage,
     }) => {
       if (status !== undefined) doc.status = status;
+      if (preferences !== undefined) {
+        doc.preferences = preferences;
+        doc.markModified("preferences");
+      }
       if (understanding !== undefined) doc.understanding = understanding;
       if (plan !== undefined) doc.plan = plan;
       if (result !== undefined) doc.result = result;
-      if (pendingApproval !== undefined) doc.pendingApproval = pendingApproval;
+      if (pendingApproval !== undefined) {
+        doc.pendingApproval = pendingApproval;
+        doc.markModified("pendingApproval");
+      }
       if (error !== undefined) doc.error = error;
       if (logMessage) {
         doc.logs.push({ message: logMessage, timestamp: new Date() });
@@ -289,6 +329,7 @@ async function runWithTaskPersistence(id, runner) {
 
   const persistUpdate = async ({
     status,
+    preferences,
     understanding,
     plan,
     result,
@@ -297,6 +338,7 @@ async function runWithTaskPersistence(id, runner) {
     logMessage,
   }) => {
     if (status !== undefined) task.status = status;
+    if (preferences !== undefined) task.preferences = preferences;
     if (understanding !== undefined) task.understanding = understanding;
     if (plan !== undefined) task.plan = plan;
     if (result !== undefined) task.result = result;
@@ -349,14 +391,45 @@ export async function orchestrateTaskById(req, res, next) {
  */
 export async function executeTaskById(req, res, next) {
   try {
+    const { id } = req.params;
     const { headless = false } = req.body ?? {};
-    const executedTask = await runWithTaskPersistence(
-      req.params.id,
-      (task, persistUpdate) =>
-        executeTaskWithBrowser(task, persistUpdate, {
-          headless: Boolean(headless),
-        })
+
+    if (activeExecutionPromises.has(id)) {
+      return res.status(409).json({
+        success: false,
+        message: "Task execution is already in progress.",
+      });
+    }
+
+    const existing = await fetchTaskRecord(id);
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found.",
+      });
+    }
+    if (existing.status === "paused") {
+      return res.status(409).json({
+        success: false,
+        message: "Task is paused. Use Resume to continue from the paused step.",
+      });
+    }
+    if (
+      existing.status === "pending_form_approval" ||
+      existing.status === "awaiting_approval"
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "Task is awaiting human approval.",
+      });
+    }
+
+    const execPromise = runWithTaskPersistence(id, (task, persistUpdate) =>
+      executeTaskWithBrowser(task, persistUpdate, {
+        headless: Boolean(headless),
+      })
     );
+    const executedTask = await trackExecutionPromise(id, execPromise);
 
     if (!executedTask) {
       return res.status(404).json({
@@ -627,7 +700,13 @@ export async function extractTaskData(req, res, next) {
  */
 export async function resolveTaskApprovalById(req, res, next) {
   try {
-    const { approved, comment = "", headless = false } = req.body ?? {};
+    const {
+      approved,
+      comment = "",
+      headless = false,
+      selectedOption = null,
+      providedFields = null,
+    } = req.body ?? {};
 
     if (typeof approved !== "boolean") {
       return res.status(400).json({
@@ -636,16 +715,32 @@ export async function resolveTaskApprovalById(req, res, next) {
       });
     }
 
-    const updatedTask = await runWithTaskPersistence(
-      req.params.id,
-      (task, persistUpdate) =>
-        resolveTaskApproval(
-          task,
-          { approved, comment: typeof comment === "string" ? comment : "" },
-          persistUpdate,
-          { headless: Boolean(headless) }
-        )
+    const cleanSelectedOption =
+      selectedOption && typeof selectedOption === "object" && !Array.isArray(selectedOption)
+        ? selectedOption
+        : null;
+    const cleanProvidedFields =
+      providedFields && typeof providedFields === "object" && !Array.isArray(providedFields)
+        ? providedFields
+        : null;
+
+    const { id } = req.params;
+    const execPromise = runWithTaskPersistence(id, (task, persistUpdate) =>
+      resolveTaskApproval(
+        task,
+        {
+          approved,
+          comment: typeof comment === "string" ? comment : "",
+          selectedOption: cleanSelectedOption,
+          providedFields: cleanProvidedFields,
+        },
+        persistUpdate,
+        { headless: Boolean(headless) }
+      )
     );
+    const updatedTask = approved
+      ? await trackExecutionPromise(id, execPromise)
+      : await execPromise;
 
     if (!updatedTask) {
       return res.status(404).json({
@@ -695,5 +790,337 @@ export async function getPendingApprovals(_req, res, next) {
     });
   } catch (error) {
     return next(error);
+  }
+}
+
+async function doesTaskExist(id) {
+  if (isDatabaseConnected()) {
+    const exists = await Task.exists({ taskId: id });
+    return Boolean(exists);
+  }
+  return inMemoryTasks.some((item) => item.id === id);
+}
+
+/**
+ * POST /api/tasks/:id/preview-token
+ * Issues a task-scoped read-only stream token for connecting to /ws/preview.
+ */
+export async function issueTaskPreviewToken(req, res, next) {
+  try {
+    const allowedOrigin = process.env.FRONTEND_URL || "http://localhost:3000";
+    const origin = req.headers.origin;
+    if (origin && origin !== allowedOrigin) {
+      return res.status(403).json({
+        success: false,
+        message: "Origin not authorized for live preview.",
+      });
+    }
+
+    const { id } = req.params;
+    if (!(await doesTaskExist(id))) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found.",
+      });
+    }
+
+    const issued = issuePreviewToken(id);
+    return res.status(200).json({
+      success: true,
+      ...issued,
+      wsPath: "/ws/preview",
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
+ * GET /api/tasks/:id/preview-snapshot
+ * Returns the latest cached visual frame and state for an authorized preview token.
+ */
+export async function getTaskPreviewSnapshot(req, res, next) {
+  try {
+    const { id } = req.params;
+    const headerToken = req.headers["x-preview-token"];
+    const authHeader = req.headers.authorization;
+    const bearerToken =
+      typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+        ? authHeader.slice(7).trim()
+        : "";
+    const token =
+      typeof headerToken === "string" && headerToken.trim()
+        ? headerToken.trim()
+        : bearerToken;
+
+    if (!validatePreviewToken(id, token)) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid or missing preview token.",
+      });
+    }
+
+    const snapshot = getPreviewSnapshot(id);
+    if (!snapshot) {
+      return res.status(404).json({
+        success: false,
+        message: "Preview session not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      ...snapshot,
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
+ * POST /api/tasks/voice/interpret
+ * Converts Marathi/Hindi/English/code-mixed voice transcript or audio
+ * into editable original transcription + English internal task meaning.
+ */
+export async function interpretVoiceTask(req, res, next) {
+  try {
+    const {
+      transcript = "",
+      audioBase64 = "",
+      mimeType = "audio/webm",
+      languageHint = "auto",
+    } = req.body ?? {};
+
+    const interpretation = await interpretVoiceInput({
+      transcript: typeof transcript === "string" ? transcript : "",
+      audioBase64: typeof audioBase64 === "string" ? audioBase64 : "",
+      mimeType: typeof mimeType === "string" ? mimeType : "audio/webm",
+      languageHint: typeof languageHint === "string" ? languageHint : "auto",
+    });
+
+    return res.status(200).json({
+      success: true,
+      interpretation,
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
+ * POST /api/tasks/:id/pause
+ * Safely signals a running task to pause at the next checkpoint while preserving its browser session.
+ */
+export async function pauseTaskById(req, res, next) {
+  const { id } = req.params;
+  if (activeControlOps.has(id)) {
+    return res.status(409).json({
+      success: false,
+      message: "Another execution control request is already in progress for this task.",
+    });
+  }
+
+  activeControlOps.add(id);
+  try {
+    const existing = await fetchTaskRecord(id);
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found.",
+      });
+    }
+
+    if (existing.status === "paused") {
+      return res.status(409).json({
+        success: false,
+        message: "Task is already paused.",
+      });
+    }
+
+    if (
+      existing.status === "pending_form_approval" ||
+      existing.status === "awaiting_approval"
+    ) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "Task is currently paused for HITL approval. Approve or reject it instead.",
+      });
+    }
+
+    if (existing.status !== "running" && existing.status !== "planning") {
+      return res.status(400).json({
+        success: false,
+        message: `Only running or planning tasks can be paused (current status: ${existing.status}).`,
+      });
+    }
+
+    const activePromise = activeExecutionPromises.get(id);
+    if (!activePromise) {
+      return res.status(409).json({
+        success: false,
+        message: "No live execution loop is active for this task. Use Stop to reset it.",
+      });
+    }
+
+    requestTaskPause(id);
+
+    await Promise.race([
+      activePromise.catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 2500)),
+    ]);
+
+    const latest = await fetchTaskRecord(id);
+    const isNowPaused = latest?.status === "paused";
+    return res.status(isNowPaused ? 200 : 202).json({
+      success: true,
+      pending: !isNowPaused,
+      message: isNowPaused
+        ? "Task paused safely."
+        : "Pause requested. Waiting for current browser step to finish.",
+      task: latest,
+    });
+  } catch (error) {
+    return next(error);
+  } finally {
+    activeControlOps.delete(id);
+  }
+}
+
+/**
+ * POST /api/tasks/:id/resume
+ * Resumes a user-paused task from the exact step in its preserved browser session.
+ */
+export async function resumeTaskById(req, res, next) {
+  const { id } = req.params;
+  if (activeControlOps.has(id) || activeExecutionPromises.has(id)) {
+    return res.status(409).json({
+      success: false,
+      message: "Task execution or control change is already in progress.",
+    });
+  }
+
+  activeControlOps.add(id);
+  let trackedPromise = null;
+  try {
+    const { headless = false } = req.body ?? {};
+    const existing = await fetchTaskRecord(id);
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found.",
+      });
+    }
+
+    if (existing.status !== "paused") {
+      return res.status(409).json({
+        success: false,
+        message:
+          existing.status === "pending_form_approval" ||
+          existing.status === "awaiting_approval"
+            ? "Task is awaiting HITL approval. Use Approve & Submit to resume."
+            : `Task cannot be resumed from status "${existing.status}".`,
+      });
+    }
+
+    const resumePromise = runWithTaskPersistence(id, (task, persistUpdate) =>
+      resumePausedTask(task, persistUpdate, {
+        headless: Boolean(headless),
+      })
+    );
+    trackedPromise = trackExecutionPromise(id, resumePromise);
+  } catch (error) {
+    return next(error);
+  } finally {
+    activeControlOps.delete(id);
+  }
+
+  try {
+    const updatedTask = await trackedPromise;
+    return res.status(200).json({
+      success: true,
+      message: "Task resumed and execution finished.",
+      task: updatedTask,
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
+ * POST /api/tasks/:id/stop
+ * Safely terminates a running, paused, or pending task and cleans up its browser resources.
+ */
+export async function stopTaskById(req, res, next) {
+  const { id } = req.params;
+  if (activeControlOps.has(id)) {
+    return res.status(409).json({
+      success: false,
+      message: "Another execution control request is already in progress for this task.",
+    });
+  }
+
+  activeControlOps.add(id);
+  try {
+    const existing = await fetchTaskRecord(id);
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found.",
+      });
+    }
+
+    if (
+      existing.status === "completed" ||
+      existing.status === "failed" ||
+      existing.status === "stopped"
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: `Task has already finished (${existing.status}).`,
+      });
+    }
+
+    requestTaskStop(id);
+    const activePromise = activeExecutionPromises.get(id);
+
+    if (activePromise) {
+      await Promise.race([
+        activePromise.catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 2000)),
+      ]);
+      const latest = await fetchTaskRecord(id);
+      const isStopped = latest?.status === "stopped";
+      return res.status(isStopped ? 200 : 202).json({
+        success: true,
+        pending: !isStopped,
+        message: isStopped
+          ? "Task stopped safely."
+          : "Stop requested. Cleaning up active browser step...",
+        task: latest,
+      });
+    }
+
+    await closePausedBrowserSession(id, "stopped");
+    await finalizePreviewSession(id, { finalStatus: "stopped" });
+
+    const stoppedTask = await runWithTaskPersistence(id, async (_task, persistUpdate) =>
+      persistUpdate({
+        status: "stopped",
+        error: null,
+        logMessage: "Task stopped by user.",
+      })
+    );
+
+    return res.status(200).json({
+      success: true,
+      pending: false,
+      message: "Task stopped safely.",
+      task: stoppedTask,
+    });
+  } catch (error) {
+    return next(error);
+  } finally {
+    activeControlOps.delete(id);
   }
 }

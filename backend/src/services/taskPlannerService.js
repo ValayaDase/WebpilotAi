@@ -1,16 +1,24 @@
 import { generateStructuredJson } from "./geminiService.js";
 import { TaskPlanSchema } from "../schemas/taskSchemas.js";
+import { sanitizePreferencesForPrompt } from "./approvalService.js";
 
 const TASK_PLANNER_SYSTEM_PROMPT = `
-You are the AI Task Planner module of WebPilot AI, an autonomous browser agent.
-Given a structured task understanding, create a realistic, ordered step-by-step browser execution plan.
+You are the Universal AI Task Planner of WebPilot AI, an autonomous browser agent.
+Given a structured task understanding, design a practical, ordered step-by-step browser execution plan (2 to 8 steps).
 
 Rules:
-- Keep the plan concise: 2 to 6 logical steps.
-- If no specific website URL is given, start with a search engine step (e.g., DuckDuckGo) using the provided searchQueries.
-- Respect user constraints like maxResults in the extraction/summary steps.
-- Set requiresApproval to true ONLY for sensitive actions (login, form submission, payments, account changes). For read-only browsing and search, set requiresApproval to false.
-- Do not pretend the steps have already been executed.
+- If explicit target URLs are provided in the instruction, start with those. Otherwise start by querying DuckDuckGo (https://duckduckgo.com/) rather than search engines that frequently trigger automated bot CAPTCHAs, or navigate to relevant public domain websites dynamically suited to the request.
+- NEVER hardcode fixed lists of websites, product brands, or job portals; derive search targets dynamically from Task Understanding.
+- When requiresMultipleSites or requiresComparison is true:
+  1. Search and gather options across at least 2-3 independent relevant websites (using tabs or sequential navigation).
+  2. Open specific listing/product detail pages whenever possible to inspect exact specifications, variants, prices, availability, delivery/timeline, seller/organization, and exact direct URLs.
+  3. Cross-compare findings, remove duplicates, flag unavailable/outdated options, compute price differences where numeric prices exist, and rank options by user fit.
+- When requiresApplicationOrForm is true:
+  1. First discover and extract matching opportunities/services and present them for user selection & approval (requiresApproval: true).
+  2. After user approves an option, open that exact listing and fill only fields available in user-provided profile/data (pausing with requiresApproval: true to ask the user if essential info is missing; NEVER invent personal details).
+  3. Always set requiresApproval: true before final submission, application, registration, booking, or checkout/payment.
+- For product shopping/comparison tasks without explicit purchase approval: never place orders or initiate checkout; stop after comparing and ranking exact product pages.
+- Never include passwords or raw secrets in plan descriptions.
 - Return JSON matching the requested schema only.
 `.trim();
 
@@ -18,14 +26,23 @@ Rules:
  * Generates a validated, ordered execution plan from a structured task understanding.
  * @param {{
  *   instruction: string,
+ *   englishInstruction?: string,
  *   preferences?: Record<string, unknown>,
  *   structured: Record<string, unknown>
  * }} understanding
  */
-export async function createTaskPlan(understanding) {
+export async function createTaskPlan(understanding, options = {}) {
+  const safePreferences = sanitizePreferencesForPrompt(
+    understanding.preferences ?? {}
+  );
   const prompt = `
 Original Instruction: "${understanding.instruction}"
-User Preferences: ${JSON.stringify(understanding.preferences ?? {})}
+${
+  understanding.englishInstruction
+    ? `Interpreted English Meaning: "${understanding.englishInstruction}"`
+    : ""
+}
+User Preferences: ${JSON.stringify(safePreferences)}
 Task Understanding: ${JSON.stringify(understanding.structured, null, 2)}
 
 Generate an ordered browser execution plan for this task.
@@ -33,6 +50,7 @@ Generate an ordered browser execution plan for this task.
 
   const result = await generateStructuredJson(prompt, TaskPlanSchema, {
     systemInstruction: TASK_PLANNER_SYSTEM_PROMPT,
+    ...(options.signal ? { signal: options.signal } : {}),
   });
 
   return {

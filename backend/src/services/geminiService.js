@@ -35,11 +35,22 @@ function shouldFallbackModel(error) {
  * Calls Gemini generateContent with transient retry and automatic model fallback
  * on rate-limit (429) or unavailable-model (404) errors.
  */
-async function callGenerateContentWithFallback(ai, preferredModel, buildRequest) {
+async function callGenerateContentWithFallback(
+  ai,
+  preferredModel,
+  buildRequest,
+  signal
+) {
   const candidates = getOrderedCandidateModels(preferredModel);
   let lastError;
 
   for (let i = 0; i < candidates.length; i += 1) {
+    if (signal?.aborted) {
+      const abortErr = new Error("Operation aborted.");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+
     const model = candidates[i];
     try {
       const response = await withRetry(
@@ -47,11 +58,15 @@ async function callGenerateContentWithFallback(ai, preferredModel, buildRequest)
         {
           maxRetries: 1,
           baseDelayMs: 1000,
+          signal,
         }
       );
       return { response, model };
     } catch (error) {
       lastError = error;
+      if (signal?.aborted || error?.name === "AbortError") {
+        throw error;
+      }
       if (!shouldFallbackModel(error) || i === candidates.length - 1) {
         throw error;
       }
@@ -110,14 +125,18 @@ export async function generateText(prompt, options = {}) {
     (candidateModel) => ({
       model: candidateModel,
       contents: prompt.trim(),
-      ...(options.systemInstruction
+      ...(options.systemInstruction || options.signal
         ? {
             config: {
-              systemInstruction: options.systemInstruction,
+              ...(options.systemInstruction
+                ? { systemInstruction: options.systemInstruction }
+                : {}),
+              ...(options.signal ? { abortSignal: options.signal } : {}),
             },
           }
         : {}),
-    })
+    }),
+    options.signal
   );
 
   return {
@@ -136,8 +155,11 @@ export async function generateText(prompt, options = {}) {
  * @returns {Promise<{ data: T, model: string }>}
  */
 export async function generateStructuredJson(prompt, schema, options = {}) {
-  if (typeof prompt !== "string" || prompt.trim().length === 0) {
-    const error = new Error("Prompt must be a non-empty string.");
+  const isStringPrompt = typeof prompt === "string" && prompt.trim().length > 0;
+  const isPartsPrompt = Array.isArray(prompt) && prompt.length > 0;
+
+  if (!isStringPrompt && !isPartsPrompt) {
+    const error = new Error("Prompt must be a non-empty string or parts array.");
     error.status = 400;
     throw error;
   }
@@ -146,21 +168,24 @@ export async function generateStructuredJson(prompt, schema, options = {}) {
   const preferredModel =
     options.model || process.env.GEMINI_MODEL || DEFAULT_MODEL;
   const responseJsonSchema = z.toJSONSchema(schema);
+  const requestContents = isStringPrompt ? prompt.trim() : prompt;
 
   const { response, model } = await callGenerateContentWithFallback(
     ai,
     preferredModel,
     (candidateModel) => ({
       model: candidateModel,
-      contents: prompt.trim(),
+      contents: requestContents,
       config: {
         responseMimeType: "application/json",
         responseJsonSchema,
         ...(options.systemInstruction
           ? { systemInstruction: options.systemInstruction }
           : {}),
+        ...(options.signal ? { abortSignal: options.signal } : {}),
       },
-    })
+    }),
+    options.signal
   );
 
   const rawText = response.text?.trim() ?? "";

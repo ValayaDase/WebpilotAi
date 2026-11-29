@@ -3,9 +3,11 @@ export type TaskStatus =
   | "planning"
   | "planned"
   | "running"
+  | "paused"
   | "pending_form_approval"
   | "awaiting_approval"
   | "completed"
+  | "stopped"
   | "failed";
 
 export interface TestAccountConfig {
@@ -13,15 +15,62 @@ export interface TestAccountConfig {
   password: string;
 }
 
+export interface UserProfileConfig {
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  location?: string;
+  portfolioOrResumeUrl?: string;
+  experienceSummary?: string;
+  [key: string]: string | undefined;
+}
+
+export interface VoiceInputMetadata {
+  detectedLanguage:
+    | "Marathi"
+    | "Hindi"
+    | "English"
+    | "Marathi-English"
+    | "Hindi-English"
+    | "Other";
+  originalTranscription: string;
+  englishInstruction: string;
+  preservedConstraints?: string[];
+}
+
+export interface CandidateOption {
+  id: string;
+  title: string;
+  source: string | null;
+  locationOrPrice: string | null;
+  summary: string;
+  url: string | null;
+}
+
+export interface MissingField {
+  key: string;
+  label: string;
+  fieldType: "text" | "email" | "tel" | "url" | "textarea";
+  required: boolean;
+}
+
 export interface TaskPreferences {
   maxResults?: number;
   allowTestAccountLogin?: boolean;
   testAccount?: TestAccountConfig;
+  userProfile?: UserProfileConfig;
+  voiceInput?: VoiceInputMetadata;
+  englishInstruction?: string;
+  selectedOption?: CandidateOption | null;
   [key: string]:
     | string
     | number
     | boolean
     | TestAccountConfig
+    | UserProfileConfig
+    | VoiceInputMetadata
+    | CandidateOption
+    | null
     | undefined;
 }
 
@@ -31,13 +80,29 @@ export interface TaskUnderstanding {
     | "search"
     | "research"
     | "comparison"
+    | "product_comparison"
+    | "application"
+    | "form_filling"
     | "extraction"
     | "navigation"
     | "other";
+  workflowMode?:
+    | "general"
+    | "multi_site_research"
+    | "product_comparison"
+    | "application_form"
+    | "extraction";
+  requiresMultipleSites?: boolean;
+  requiresComparison?: boolean;
+  requiresApplicationOrForm?: boolean;
+  comparisonCriteria?: string[];
+  requiredUserFields?: string[];
   searchQueries: string[];
   entities: {
     topic: string;
     location: string | null;
+    budgetOrLimit?: string | null;
+    specsOrRequirements?: string | null;
     maxResults: number | null;
   };
   ambiguities: string[];
@@ -76,20 +141,59 @@ export interface ExtractedItem {
   locationOrContext: string | null;
   details: string;
   sourceUrl: string | null;
+  sourceSite?: string | null;
+  price?: string | null;
+  numericPrice?: number | null;
+  currency?: string | null;
+  variant?: string | null;
+  specifications?: string | null;
+  rating?: string | null;
+  availability?: string | null;
+  deliveryOrTimeline?: string | null;
+  sellerOrOrganization?: string | null;
+  rank?: number | null;
+  rankReason?: string | null;
+  verificationStatus?: "verified" | "unavailable" | "outdated" | "unverified" | null;
+}
+
+export interface ComparisonMetrics {
+  bestValuePick: string | null;
+  lowestPriceObserved: string | null;
+  highestPriceObserved: string | null;
+  priceDifferenceSummary: string | null;
+  duplicatesRemovedCount: number | null;
+  rankingMethodology: string | null;
+}
+
+export interface ApplicationReport {
+  selectedOpportunity: string | null;
+  selectedUrl: string | null;
+  extractedRequirements: string[] | null;
+  formFillingStatus: string | null;
+  approvalStatus: string | null;
+  submissionConfirmation: string | null;
 }
 
 export interface ExtractedData {
+  resultMode?: "comparison" | "application" | "general" | null;
   summary: string;
   items: ExtractedItem[];
   totalFound: number;
+  comparisonMetrics?: ComparisonMetrics | null;
+  applicationReport?: ApplicationReport | null;
+  unavailableOrUnverifiedNotes?: string[] | null;
   confidenceNote: string;
 }
 
 export interface PendingApproval {
+  approvalKind?: "select_option" | "provide_details" | "confirm_action";
   action: {
     tool: string;
     args: Record<string, unknown>;
   };
+  candidateOptions?: CandidateOption[];
+  missingFields?: MissingField[];
+  selectedOption?: CandidateOption | null;
   filledFieldsPreview?: Array<{ name: string; value: string }>;
   reason: string;
   thought: string;
@@ -114,7 +218,13 @@ export interface Task {
   logs?: TaskLog[];
   pendingApproval?: PendingApproval | null;
   result?: {
-    status: "completed" | "failed" | "pending_form_approval" | "awaiting_approval";
+    status:
+      | "completed"
+      | "failed"
+      | "paused"
+      | "stopped"
+      | "pending_form_approval"
+      | "awaiting_approval";
     summary: string;
     totalCycles: number;
     recoveryAttempts?: number;
@@ -162,6 +272,22 @@ export interface ApprovalPayload {
   approved: boolean;
   comment?: string;
   headless?: boolean;
+  selectedOption?: CandidateOption | null;
+  providedFields?: Record<string, string> | null;
+}
+
+export interface VoiceInterpretPayload {
+  transcript?: string;
+  audioBase64?: string;
+  mimeType?: string;
+  languageHint?: string;
+}
+
+export interface VoiceInterpretResponse {
+  success: boolean;
+  interpretation: VoiceInputMetadata & {
+    model?: string;
+  };
 }
 
 export type ScheduleFrequency = "weekly" | "daily" | "hourly";
@@ -209,4 +335,115 @@ export interface ScheduleRunResponse {
   message: string;
   job: ScheduledJob;
   task: Task;
+}
+
+export interface TaskControlResponse {
+  success: boolean;
+  pending?: boolean;
+  message: string;
+  task: Task;
+}
+
+export type BrowserPreviewState =
+  | "idle"
+  | "connecting"
+  | "launching"
+  | "streaming"
+  | "paused"
+  | "reconnecting"
+  | "completed"
+  | "stopped"
+  | "failed"
+  | "disconnected"
+  | "error";
+
+export interface BrowserPreviewFrame {
+  mimeType: string;
+  data: string;
+  width: number;
+  height: number;
+  timestamp: string;
+}
+
+export interface ElementHighlightBox {
+  target: string;
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PreviewTokenResponse {
+  success: boolean;
+  taskId: string;
+  sessionId: string;
+  token: string;
+  state: BrowserPreviewState;
+  wsPath: string;
+}
+
+export interface PreviewSnapshotResponse {
+  success: boolean;
+  taskId: string;
+  sessionId: string;
+  state: BrowserPreviewState;
+  pauseType?: "user" | "hitl" | null;
+  url: string;
+  title: string;
+  reason: string | null;
+  message: string;
+  frame: BrowserPreviewFrame | null;
+}
+
+export type PreviewWsMessage =
+  | {
+      type: "status";
+      taskId: string;
+      sessionId: string;
+      state: BrowserPreviewState;
+      pauseType?: "user" | "hitl" | null;
+      url: string;
+      title: string;
+      reason: string | null;
+      message: string;
+      timestamp: string;
+    }
+  | {
+      type: "frame";
+      taskId: string;
+      sessionId: string;
+      url: string;
+      title: string;
+      state: BrowserPreviewState;
+      frame: BrowserPreviewFrame;
+    }
+  | {
+      type: "highlight";
+      taskId: string;
+      sessionId: string;
+      action: string | null;
+      highlights: ElementHighlightBox[];
+      viewport: { width: number; height: number };
+    };
+
+export type NotificationType =
+  | "running"
+  | "completed"
+  | "failed"
+  | "approval_required"
+  | "paused"
+  | "resumed"
+  | "stopped";
+
+export interface AppNotification {
+  id: string;
+  dedupeKey: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  taskId: string;
+  instruction: string;
+  timestamp: string;
+  read: boolean;
 }

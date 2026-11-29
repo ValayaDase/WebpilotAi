@@ -1,11 +1,31 @@
 import { generateStructuredJson } from "./geminiService.js";
 import { createPlaywrightMcpClient } from "./playwrightMcpService.js";
 import { AgentDecisionSchema } from "../schemas/taskSchemas.js";
-import { assessActionRisk } from "./approvalService.js";
+import {
+  assessActionRisk,
+  detectAuthChallenge,
+  isLoginPageObservation,
+  sanitizePreferencesForPrompt,
+} from "./approvalService.js";
+import {
+  clearPreviewHighlight,
+  ensureStreamingStarted,
+  finalizePreviewSession,
+  markPreviewPaused,
+  markPreviewResuming,
+  preparePreviewSession,
+  setPreviewHighlight,
+  syncPreviewTarget,
+} from "./browserPreviewService.js";
 
 const MAX_SNAPSHOT_CHARS = 25000;
+const HIGHLIGHT_PREVIEW_HOLD_MS = 450;
 
 const pausedBrowserSessions = new Map();
+const pausedUserSessions = new Map();
+const executionControls = new Map();
+const taskThinkControllers = new Map();
+const activeBrowserClients = new Map();
 
 const TOOL_ALLOWED_ARGS = {
   browser_navigate: new Set(["url"]),
@@ -20,21 +40,132 @@ const TOOL_ALLOWED_ARGS = {
 };
 
 const AUTH_ACTION_KEYWORDS =
-  /\b(sign\s*in|log\s*in|login|authenticate|verify\s*account)\b/i;
+  /\b(sign\s*in|log\s*in|login|sign\s*on|log\s*on|authenticate|verify\s*account|continue|next|submit|unlock|access)\b/i;
 
-const LOGIN_ERROR_KEYWORDS =
-  /\b(invalid\s+(username|email|password|credentials)|incorrect\s+(username|password)|epic\s+sadface|authentication\s+failed|login\s+failed|wrong\s+password)\b/i;
+const SENSITIVE_FIELD_NAME_PATTERN =
+  /\b(?:password|passcode|pin|otp|cvv|secret|token)\b/i;
+
+function abortTaskControllers(taskId) {
+  const controllers = taskThinkControllers.get(taskId);
+  if (!controllers) return;
+  for (const controller of controllers) {
+    try {
+      controller.abort();
+    } catch {
+      // Ignore abort listener failures
+    }
+  }
+}
+
+export function acquireTaskControlAbort(taskId) {
+  const controller = new AbortController();
+  if (!taskId) {
+    return { signal: controller.signal, release: () => {} };
+  }
+
+  const currentSignal = getTaskControlSignal(taskId);
+  if (currentSignal === "pause" || currentSignal === "stop") {
+    controller.abort();
+    return { signal: controller.signal, release: () => {} };
+  }
+
+  let controllers = taskThinkControllers.get(taskId);
+  if (!controllers) {
+    controllers = new Set();
+    taskThinkControllers.set(taskId, controllers);
+  }
+  controllers.add(controller);
+
+  const release = () => {
+    const activeSet = taskThinkControllers.get(taskId);
+    if (activeSet) {
+      activeSet.delete(controller);
+      if (activeSet.size === 0) {
+        taskThinkControllers.delete(taskId);
+      }
+    }
+  };
+
+  return { signal: controller.signal, release };
+}
+
+function sleepInterruptible(ms, taskId) {
+  if (ms <= 0) return Promise.resolve(true);
+  const { signal, release } = acquireTaskControlAbort(taskId);
+  if (signal.aborted) {
+    release();
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      release();
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      release();
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export function requestTaskPause(taskId) {
+  if (!taskId) return;
+  executionControls.set(taskId, { signal: "pause", requestedAt: Date.now() });
+  abortTaskControllers(taskId);
+}
+
+export function requestTaskStop(taskId) {
+  if (!taskId) return;
+  executionControls.set(taskId, { signal: "stop", requestedAt: Date.now() });
+  abortTaskControllers(taskId);
+  const activeClient = activeBrowserClients.get(taskId);
+  if (activeClient) {
+    activeBrowserClients.delete(taskId);
+    void activeClient.disconnect().catch(() => {});
+  }
+}
+
+export function getTaskControlSignal(taskId) {
+  return executionControls.get(taskId)?.signal ?? "none";
+}
+
+export function clearTaskControlSignal(taskId) {
+  if (taskId) {
+    executionControls.delete(taskId);
+    taskThinkControllers.delete(taskId);
+  }
+}
+
+export function hasPausedUserSession(taskId) {
+  return Boolean(taskId && pausedUserSessions.has(taskId));
+}
 
 /**
- * Closes and removes any paused Playwright MCP session stored for a task.
+ * Closes and removes any paused Playwright MCP session (HITL or user-paused) stored for a task.
  */
-export async function closePausedBrowserSession(taskId) {
-  if (!taskId || !pausedBrowserSessions.has(taskId)) {
+export async function closePausedBrowserSession(taskId, finalStatus = "failed") {
+  if (!taskId) return;
+  executionControls.delete(taskId);
+
+  const hitlSession = pausedBrowserSessions.get(taskId);
+  pausedBrowserSessions.delete(taskId);
+
+  const userSession = pausedUserSessions.get(taskId);
+  pausedUserSessions.delete(taskId);
+
+  const session = hitlSession || userSession;
+  if (!session) {
     return;
   }
 
-  const session = pausedBrowserSessions.get(taskId);
-  pausedBrowserSessions.delete(taskId);
+  await finalizePreviewSession(taskId, {
+    finalStatus,
+    errorMessage:
+      finalStatus === "stopped" ? "Task stopped by user." : "Browser session closed.",
+  });
 
   try {
     await session.mcpClient?.disconnect();
@@ -44,21 +175,26 @@ export async function closePausedBrowserSession(taskId) {
 }
 
 const DECIDE_SYSTEM_PROMPT = `
-You are the decision engine of WebPilot AI inside an Observe -> Decide -> Act -> Verify browser loop.
-You work the web the way a human does: navigating sites, comparing listings across tabs, filling multi-field forms, filling carts, and stopping right before final checkout/payment for human approval.
+You are the Universal Decision Engine of WebPilot AI inside an Observe -> Decide -> Act -> Verify browser loop.
+You execute ANY real-world web task dynamically across domains (shopping & product comparisons, jobs/internships, courses, travel/hotels, bookings, registrations, research, or general browsing) without website-specific hardcoding.
 
 Rules:
-- Base every decision strictly on the latest Observed Page State and Action History.
-- Use "browser_navigate" first if no useful page is loaded yet.
-- For multi-site tasks (e.g., comparing 3 supplier sites), use "browser_tabs" (action: "new" / "select" / "list") or navigate across sites, record findings, and return to the best supplier to fill the cart.
-- Use "browser_fill_form" to fill multiple editable form inputs/dropdowns/checkboxes in one step (e.g., login forms, shipping/order forms, search filters), or "browser_type" for a single input field.
-- Never put submit/login buttons (<button> or <input type="submit">) inside "browser_fill_form" fields; always click buttons separately using "browser_click".
-- Always pass the exact element "target" (the [ref=eXX] value from the latest snapshot, e.g. "e12") for click, type, select, and fill_form fields.
-- Set unused fields in actionArgs to null.
-- When resuming after human approval (e.g., after Login succeeds), verify the updated page state and continue executing the remaining steps of the Execution Plan automatically.
-- When you reach checkout / payment / order placement / final submission, flag requiresApproval: true on the checkout click/submit action so the human can approve it.
-- When you have observed enough information to satisfy the goal (without checkout), return decisionType: "complete" with a clear comparison and finalSummary.
-- If blocked by CAPTCHA or missing credentials, return decisionType: "cannot_complete" with the reason in finalSummary.
+- Base every decision strictly on Observed Page State, Visited Pages, Execution Plan, and Action History.
+- If no useful page is loaded yet, start via "browser_navigate" to an explicit URL from the task or use DuckDuckGo (https://duckduckgo.com/) with Task Understanding searchQueries. Prefer https://duckduckgo.com/ rather than google.com for general search because google.com often triggers automated bot CAPTCHAs; never try to solve or bypass a CAPTCHA — navigate away to an alternative accessible source if a search page is blocked.
+- MULTI-SITE RESEARCH & PRODUCT COMPARISON:
+  * Whenever requiresMultipleSites or requiresComparison is true, search and inspect MULTIPLE independent relevant websites (at least 2 distinct non-search websites) using "browser_tabs" or "browser_navigate". DO NOT return decisionType: "complete" after checking only 1 website unless alternative sources were verified inaccessible.
+  * Whenever search results appear, open specific item/listing/product detail pages to inspect exact direct URLs, variants, prices, specifications, ratings, availability, delivery/timelines, and seller/organization info rather than guessing from search snippets.
+  * NEVER initiate checkout, purchase, or order placement on shopping/comparison requests unless user explicitly asked and HITL approves.
+- APPLICATIONS & FORM FILLING:
+  * CRITICAL: When requiresApplicationOrForm is true (user wants to apply, register, book, or fill a form after approval), DO NOT return decisionType: "complete" right after listing options! Once candidate opportunities are observed, return decisionType: "request_user_input" with userPromptType: "select_option", candidateOptions (including exact observed URLs), and missingFields (for essential applicant fields missing from User Preferences userProfile).
+  * Once an option is selected and the application/registration/booking form is open, inspect required fields. If ANY essential fields are missing from userProfile/instruction, return decisionType: "request_user_input" with userPromptType: "provide_details" and exact missingFields. NEVER invent personal info, contact numbers, emails, resumes, or experience.
+  * Fill available fields using "browser_fill_form" / "browser_type" / "browser_select_option", and never put submit/apply/checkout buttons inside "browser_fill_form" fields.
+  * For final form submission, application submit, booking, or checkout: ALWAYS emit decisionType: "act" with toolName: "browser_click" targeting the Submit/Apply/Confirm button and set requiresApproval: true (never use request_user_input to ask for submit confirmation — clicking the button triggers human approval directly).
+- SNAPSHOT REFS & SCHEMA:
+  * Always pass exact target "[ref=eXX]" from the latest snapshot for click, type, select, and fill_form fields.
+  * Set unused fields in actionArgs to null. When decisionType != "request_user_input", set userPromptType, promptReason, candidateOptions, and missingFields to null.
+  * Never invent prices, URLs, ratings, credentials, OTP codes, or CAPTCHAs.
+  * When all required evidence across websites has been observed, return decisionType: "complete" with a factual finalSummary mentioning what was verified and any gaps/unavailable items.
 `.trim();
 
 function collectSecrets(preferences = {}) {
@@ -96,6 +232,36 @@ function maskSecretsInValue(value, secrets) {
   return value;
 }
 
+function maskSensitiveActionArgs(toolName, args, secrets) {
+  const masked = maskSecretsInValue(args ?? {}, secrets);
+  if (!masked || typeof masked !== "object") {
+    return masked;
+  }
+
+  if (toolName === "browser_fill_form" && Array.isArray(masked.fields)) {
+    return {
+      ...masked,
+      fields: masked.fields.map((field) => {
+        const label = `${field?.name ?? ""} ${field?.element ?? ""}`;
+        if (SENSITIVE_FIELD_NAME_PATTERN.test(label) && field?.value) {
+          return { ...field, value: "***" };
+        }
+        return field;
+      }),
+    };
+  }
+
+  if (
+    toolName === "browser_type" &&
+    SENSITIVE_FIELD_NAME_PATTERN.test(String(masked.element ?? "")) &&
+    masked.text
+  ) {
+    return { ...masked, text: "***" };
+  }
+
+  return masked;
+}
+
 function parsePageMeta(rawOutput) {
   const urlMatch = rawOutput.match(/Page URL:\s*(.+)/);
   const titleMatch = rawOutput.match(/Page Title:\s*(.+)/);
@@ -105,8 +271,75 @@ function parsePageMeta(rawOutput) {
   };
 }
 
+function parseElementBoxes(rawOutput) {
+  const boxes = new Map();
+  const regex = /\[ref=([a-zA-Z0-9_-]+)\][^\n]*\[box=(-?\d+),(-?\d+),(\d+),(\d+)\]/g;
+  for (const match of rawOutput.matchAll(regex)) {
+    const [, ref, x, y, width, height] = match;
+    boxes.set(ref, {
+      x: Number(x),
+      y: Number(y),
+      width: Number(width),
+      height: Number(height),
+    });
+  }
+  return boxes;
+}
+
+const ACTION_HIGHLIGHT_LABELS = {
+  browser_click: "Click",
+  browser_type: "Type",
+  browser_fill_form: "Fill",
+  browser_select_option: "Select",
+  browser_hover: "Hover",
+};
+
+function buildActionHighlightPayload(decision, observation) {
+  const toolName = decision?.toolName;
+  const actionLabel = ACTION_HIGHLIGHT_LABELS[toolName];
+  const elementBoxes = observation?.elementBoxes;
+  if (!actionLabel || !(elementBoxes instanceof Map)) {
+    return null;
+  }
+
+  const args = decision.actionArgs ?? {};
+  const highlights = [];
+
+  if (toolName === "browser_fill_form" && Array.isArray(args.fields)) {
+    for (const field of args.fields) {
+      const box = field?.target ? elementBoxes.get(field.target) : null;
+      if (box && box.width > 0 && box.height > 0) {
+        highlights.push({
+          target: field.target,
+          label: `${actionLabel}: ${field.name || field.element || "Field"}`,
+          ...box,
+        });
+      }
+    }
+  } else if (args.target) {
+    const box = elementBoxes.get(args.target);
+    if (box && box.width > 0 && box.height > 0) {
+      highlights.push({
+        target: args.target,
+        label: `${actionLabel}: ${args.element || args.target}`,
+        ...box,
+      });
+    }
+  }
+
+  if (!highlights.length) {
+    return null;
+  }
+
+  return {
+    action: toolName,
+    highlights,
+    viewport: { width: 1280, height: 800 },
+  };
+}
+
 /**
- * 1. OBSERVE: Captures the current page URL, title, and ARIA snapshot.
+ * 1. OBSERVE: Captures the current page URL, title, ARIA snapshot, and element boxes.
  */
 async function observeBrowserState(mcpClient) {
   const result = await mcpClient.callTool("browser_snapshot", {});
@@ -115,37 +348,85 @@ async function observeBrowserState(mcpClient) {
       ? result.output
       : JSON.stringify(result);
   const { pageUrl, pageTitle } = parsePageMeta(rawText);
+  const elementBoxes = parseElementBoxes(rawText);
+  const cleanSnapshot = rawText
+    .replace(/\s*\[box=-?\d+,-?\d+,\d+,\d+\]/g, "")
+    .slice(0, MAX_SNAPSHOT_CHARS);
 
   return {
     pageUrl,
     pageTitle,
-    snapshotText: rawText.slice(0, MAX_SNAPSHOT_CHARS),
+    snapshotText: cleanSnapshot,
+    elementBoxes,
   };
 }
 
 /**
  * 2. DECIDE: Asks Gemini for the next structured browser action.
  */
-async function decideNextAction(taskContext, observation, history) {
-  const safePreferences = { ...(taskContext.preferences ?? {}) };
+async function decideNextAction(taskContext, observation, history, options = {}) {
+  const safePreferences = sanitizePreferencesForPrompt(
+    taskContext.preferences ?? {}
+  );
+  const visitedPages = Array.isArray(options.visitedPages)
+    ? options.visitedPages
+    : [];
+  const visitedSummary = visitedPages.length
+    ? visitedPages.map((p) => `- ${p.pageUrl} (${p.pageTitle || "untitled"})`).join("\n")
+    : "None yet";
+  const englishHint =
+    typeof taskContext.preferences?.voiceInput?.englishInstruction === "string"
+      ? taskContext.preferences.voiceInput.englishInstruction
+      : typeof taskContext.preferences?.englishInstruction === "string"
+      ? taskContext.preferences.englishInstruction
+      : "";
+
+  const searchHosts = ["duckduckgo.com", "google.", "bing.com"];
+  const distinctContentHosts = [
+    ...new Set(
+      visitedPages
+        .map((p) => {
+          try {
+            return new URL(p.pageUrl).hostname.replace(/^www\./, "").toLowerCase();
+          } catch {
+            return "";
+          }
+        })
+        .filter((h) => h && !searchHosts.some((sh) => h.includes(sh)))
+    ),
+  ];
+
+  const guidanceNotes = [];
   if (
-    safePreferences.testAccount &&
-    typeof safePreferences.testAccount === "object"
+    taskContext.understanding?.requiresMultipleSites &&
+    distinctContentHosts.length < 2 &&
+    (options.cycle ?? 1) <= (options.maxCycles ?? 20) - 4
   ) {
-    const acct = safePreferences.testAccount;
-    safePreferences.testAccount = {
-      username: acct.username || "",
-      passwordHint: acct.password
-        ? `Available in environment/secret placeholder "{{TEST_PASSWORD}}"`
-        : "Not provided",
-    };
+    guidanceNotes.push(
+      `Only ${distinctContentHosts.length} distinct non-search website(s) visited so far (${
+        distinctContentHosts.join(", ") || "none"
+      }). Navigate to/open at least 2 independent websites before finishing.`
+    );
+  }
+  if (
+    taskContext.understanding?.requiresApplicationOrForm &&
+    !safePreferences?.selectedOption
+  ) {
+    guidanceNotes.push(
+      `Application/form workflow requested after user approval: use decisionType="request_user_input" (userPromptType="select_option" with candidateOptions, or "provide_details" with missingFields) rather than finishing with "complete" before applying.`
+    );
   }
 
   const prompt = `
 Task Instruction: "${taskContext.instruction}"
-User Preferences: ${JSON.stringify(safePreferences)}
+${englishHint ? `Interpreted English Goal: "${englishHint}"` : ""}
+User Preferences & Profile: ${JSON.stringify(safePreferences)}
 Task Understanding: ${JSON.stringify(taskContext.understanding ?? null)}
 Execution Plan: ${JSON.stringify(taskContext.plan ?? null)}
+
+Visited Pages So Far:
+${visitedSummary || "None yet"}
+${guidanceNotes.length ? `\nWorkflow Guidance:\n- ${guidanceNotes.join("\n- ")}` : ""}
 
 Current Observed Page State:
 - URL: ${observation.pageUrl || "none (blank page)"}
@@ -156,11 +437,12 @@ ${observation.snapshotText}
 Previous Cycles:
 ${JSON.stringify(history, null, 2)}
 
-Decide the single next action (or complete if the goal is satisfied).
+Decide the single next action, request_user_input (if waiting for choice or missing user details), or complete if the goal is satisfied.
 `.trim();
 
   const { data } = await generateStructuredJson(prompt, AgentDecisionSchema, {
     systemInstruction: DECIDE_SYSTEM_PROMPT,
+    ...(options.signal ? { signal: options.signal } : {}),
   });
 
   return data;
@@ -238,34 +520,63 @@ async function executeBrowserAction(mcpClient, decision, taskContext = {}) {
   return { toolName, cleanArgs, toolResult };
 }
 
-function isAuthAction(decision, approvedReason = "") {
+function isAuthAction(decision, approvedReason = "", observation = {}) {
+  const toolName = decision?.toolName ?? "";
+  if (toolName === "browser_type" && !decision?.actionArgs?.submit) {
+    return false;
+  }
+  if (isLoginPageObservation(observation)) {
+    return true;
+  }
   const text = [
     approvedReason,
-    decision?.thought,
     decision?.actionArgs?.element,
-    decision?.actionArgs?.text,
   ]
     .filter((v) => typeof v === "string")
     .join(" ");
   return AUTH_ACTION_KEYWORDS.test(text);
 }
 
-async function waitAndObserveAfterAction(mcpClient, beforeObs, shouldWaitForNav) {
+const REDIRECT_OR_LOADING_URL_PATTERN =
+  /\b(callback|sso|oauth|redirect|loading|authenticate)\b/i;
+
+async function waitAndObserveAfterAction(
+  mcpClient,
+  beforeObs,
+  shouldWaitForNav,
+  taskId = null
+) {
   let afterObs = await observeBrowserState(mcpClient);
   if (!shouldWaitForNav) {
     return afterObs;
   }
 
-  // Give post-click / post-submit navigation or SPA transition time to settle
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const delays = [900, 1300, 1300];
+  for (let attempt = 0; attempt < delays.length; attempt += 1) {
+    const signal = getTaskControlSignal(taskId);
+    if (signal === "stop" || signal === "pause") {
+      break;
+    }
+
+    const urlChanged = afterObs.pageUrl !== beforeObs.pageUrl;
+    const isTransientRedirect =
+      urlChanged && REDIRECT_OR_LOADING_URL_PATTERN.test(afterObs.pageUrl);
+    const settledOnNewPage =
+      urlChanged && !isTransientRedirect && !isLoginPageObservation(afterObs);
+
     if (
-      afterObs.pageUrl !== beforeObs.pageUrl ||
-      (attempt > 0 && afterObs.snapshotText !== beforeObs.snapshotText)
+      settledOnNewPage ||
+      (attempt > 0 &&
+        afterObs.snapshotText !== beforeObs.snapshotText &&
+        !isTransientRedirect)
     ) {
       break;
     }
     try {
-      await mcpClient.callTool("browser_wait_for", { time: 1.5 });
+      const completedWait = await sleepInterruptible(delays[attempt], taskId);
+      if (!completedWait) {
+        break;
+      }
       afterObs = await observeBrowserState(mcpClient);
     } catch {
       break;
@@ -282,7 +593,7 @@ function verifyActionOutcome(
   beforeObs,
   afterObs,
   actionOutcome,
-  { isApprovedAuth = false } = {}
+  { isAuthAttempt = false } = {}
 ) {
   if (actionOutcome.toolResult?.isError) {
     return {
@@ -297,34 +608,89 @@ function verifyActionOutcome(
   const snapshotChanged = beforeObs.snapshotText !== afterObs.snapshotText;
   const pageChanged = urlChanged || titleChanged || snapshotChanged;
 
-  if (isApprovedAuth) {
-    const hadErrorBefore = LOGIN_ERROR_KEYWORDS.test(beforeObs.snapshotText);
-    const hasErrorAfter = LOGIN_ERROR_KEYWORDS.test(afterObs.snapshotText);
+  if (isAuthAttempt) {
+    const challengeAfter = detectAuthChallenge(afterObs);
 
-    if (!urlChanged && hasErrorAfter && !hadErrorBefore) {
+    if (challengeAfter?.type === "captcha" || challengeAfter?.type === "mfa") {
+      return {
+        passed: true,
+        pageChanged,
+        challenge: challengeAfter,
+        authenticated: false,
+        reason: `${challengeAfter.type.toUpperCase()} challenge detected after authentication step ("${challengeAfter.matchedText}").`,
+      };
+    }
+
+    if (challengeAfter?.type === "login_error") {
       return {
         passed: false,
         pageChanged,
-        reason:
-          "Login action ran, but an authentication error message appeared on the page.",
+        authError: challengeAfter.matchedText,
+        authenticated: false,
+        reason: `Authentication failed: "${challengeAfter.matchedText}" detected on page.`,
       };
+    }
+
+    const wasLoginPage = isLoginPageObservation(beforeObs);
+    const stillLoginPage = isLoginPageObservation(afterObs);
+
+    if (!stillLoginPage && pageChanged) {
+      return {
+        passed: true,
+        pageChanged: true,
+        authenticated: true,
+        reason: urlChanged
+          ? `Login verified: navigated to ${afterObs.pageUrl}`
+          : "Login verified: page state updated past login screen.",
+      };
+    }
+
+    if (wasLoginPage && stillLoginPage) {
+      const hadPasswordBefore = /textbox\s+"[^"]*(?:password|passcode|pin)[^"]*"/i.test(
+        beforeObs.snapshotText || ""
+      );
+      const hasPasswordAfter = /textbox\s+"[^"]*(?:password|passcode|pin)[^"]*"/i.test(
+        afterObs.snapshotText || ""
+      );
+
+      // Multi-step login progressed from username/email screen to password screen
+      if (!hadPasswordBefore && hasPasswordAfter && pageChanged) {
+        return {
+          passed: true,
+          pageChanged: true,
+          authenticated: false,
+          reason: "Login progressed to password entry step.",
+        };
+      }
+
+      if (!pageChanged) {
+        return {
+          passed: false,
+          pageChanged: false,
+          authenticated: false,
+          reason:
+            "Login action executed, but the page stayed on the login form without navigating.",
+        };
+      }
     }
 
     if (!pageChanged) {
       return {
         passed: false,
         pageChanged: false,
+        authenticated: false,
         reason:
-          "Login button clicked, but the page did not navigate or update.",
+          "Login action executed, but the page did not navigate or update.",
       };
     }
 
     return {
       passed: true,
       pageChanged: true,
+      authenticated: !stillLoginPage,
       reason: urlChanged
-        ? `Login verified: navigated to ${afterObs.pageUrl}`
-        : "Login verified: page state updated after authentication.",
+        ? `Navigated to ${afterObs.pageUrl}`
+        : "Page content updated after authentication action.",
     };
   }
 
@@ -350,7 +716,7 @@ function extractFilledFieldsPreview(cycles = []) {
       for (const field of cycle.action.args.fields) {
         const name = String(field.name || "").trim();
         if (!name) continue;
-        const isSecret = /password|passcode|pin|otp|cvv|secret/i.test(name);
+        const isSecret = SENSITIVE_FIELD_NAME_PATTERN.test(name);
         byName.set(name, {
           name,
           value: isSecret && field.value ? "***" : field.value,
@@ -371,25 +737,263 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
   const maxConsecutiveFailures = options.maxConsecutiveFailures ?? 3;
   const onCycleLog = options.onCycleLog;
   const secrets = collectSecrets(taskContext.preferences ?? {});
+  const hasTestAccount = Boolean(
+    taskContext.preferences?.allowTestAccountLogin ||
+      taskContext.preferences?.testAccount
+  );
   let approvedActionRemaining = options.approvedAction ?? null;
   const approvedReason = options.approvedReason ?? "";
+  const resumeFromUserPause = Boolean(options.resumeFromUserPause);
 
   let mcpClient = null;
   let keepSessionAlive = false;
-  const cycles = Array.isArray(options.previousCycles)
+  let finalOutcomeStatus = "failed";
+  let finalErrorMessage = null;
+  let savedSessionMeta = null;
+  let cycles = Array.isArray(options.previousCycles)
     ? [...options.previousCycles]
     : [];
-  const observations = [];
+  let observations = [];
+  const observationsByUrl = new Map();
+  if (Array.isArray(options.previousObservations)) {
+    for (const prevObs of options.previousObservations) {
+      if (prevObs?.pageUrl && prevObs.pageUrl !== "about:blank") {
+        observationsByUrl.set(prevObs.pageUrl, prevObs);
+      }
+    }
+  }
   let consecutiveFailures = 0;
   let recoveryAttempts = 0;
+  let authSubmitAttempts = cycles.filter(
+    (c) => c?.verification?.isAuthAttempt
+  ).length;
+  let hasAuthenticated = cycles.some(
+    (c) => c?.verification?.authenticated === true
+  );
+  let manualAuthPauseCount = cycles.filter(
+    (c) => c?.action?.tool === "manual_auth_complete"
+  ).length;
+
+  const recordObservation = (obs) => {
+    if (!obs || (!obs.pageUrl && !obs.snapshotText)) return;
+    observations.push(obs);
+    const url = (obs.pageUrl || "").trim();
+    if (url && url !== "about:blank") {
+      observationsByUrl.set(url, {
+        pageUrl: url,
+        pageTitle: obs.pageTitle || "",
+        snapshotText: obs.snapshotText || "",
+      });
+      if (observationsByUrl.size > 12) {
+        const oldestKey = observationsByUrl.keys().next().value;
+        observationsByUrl.delete(oldestKey);
+      }
+    }
+  };
+
+  const toPublicObservations = () => {
+    const distinct = Array.from(observationsByUrl.values()).slice(-10);
+    if (distinct.length === 0) {
+      return observations.slice(-3).map(({ pageUrl, pageTitle, snapshotText }) => ({
+        pageUrl,
+        pageTitle,
+        snapshotText,
+      }));
+    }
+    const lastIdx = distinct.length - 1;
+    return distinct.map((obs, idx) => ({
+      pageUrl: obs.pageUrl,
+      pageTitle: obs.pageTitle,
+      snapshotText: (obs.snapshotText || "").slice(
+        0,
+        idx >= lastIdx - 1 ? 14000 : 6500
+      ),
+    }));
+  };
+
+  const pauseForUserRequest = async ({ cycle, observation }) => {
+    if (taskId) {
+      pausedUserSessions.set(taskId, {
+        mcpClient,
+        headless: Boolean(headless),
+        cycles: [...cycles],
+        observations: toPublicObservations(),
+        recoveryAttempts,
+        consecutiveFailures,
+        authSubmitAttempts,
+        hasAuthenticated,
+        manualAuthPauseCount,
+        pausedAtUrl: observation?.pageUrl || "",
+        pausedAt: Date.now(),
+      });
+      keepSessionAlive = true;
+      await markPreviewPaused(taskId, {
+        reason: "Task paused by user.",
+        url: observation?.pageUrl || "",
+        pauseType: "user",
+      });
+    }
+
+    if (onCycleLog) {
+      await onCycleLog(
+        `Cycle ${cycle}: Task paused by user after ${cycles.length} completed step(s).`
+      );
+    }
+
+    return {
+      status: "paused",
+      summary: "Task paused by user. Click Resume to continue from the exact step.",
+      totalCycles: cycles.length,
+      recoveryAttempts,
+      cycles,
+      observations: toPublicObservations(),
+    };
+  };
+
+  const stopForUserRequest = async ({ cycle }) => {
+    finalOutcomeStatus = "stopped";
+    finalErrorMessage = "Task stopped by user.";
+    if (onCycleLog) {
+      await onCycleLog(`Cycle ${cycle}: Task stopped by user.`);
+    }
+    return {
+      status: "stopped",
+      summary: "Task stopped by user.",
+      totalCycles: cycles.length,
+      recoveryAttempts,
+      cycles,
+      observations: toPublicObservations(),
+    };
+  };
+
+  const pauseForHumanApproval = async ({
+    cycle,
+    observation,
+    tool,
+    args,
+    reason,
+    thought,
+    pausedForAuth,
+    approvalKind = "confirm_action",
+    candidateOptions = null,
+    missingFields = null,
+  }) => {
+    const maskedArgs = maskSensitiveActionArgs(tool, args ?? {}, secrets);
+    const reminderIntervalMinutes =
+      typeof taskContext.preferences?.reminderMinutes === "number" &&
+      taskContext.preferences.reminderMinutes > 0
+        ? taskContext.preferences.reminderMinutes
+        : 15;
+
+    const pendingApproval = {
+      approvalKind,
+      action: {
+        tool,
+        args: maskedArgs,
+      },
+      ...(Array.isArray(candidateOptions) && candidateOptions.length > 0
+        ? { candidateOptions }
+        : {}),
+      ...(Array.isArray(missingFields) && missingFields.length > 0
+        ? { missingFields }
+        : {}),
+      filledFieldsPreview: extractFilledFieldsPreview(cycles),
+      reason,
+      thought,
+      decision: "pending",
+      reminderCount: 0,
+      lastReminderAt: null,
+      reminderIntervalMinutes,
+      requestedAt: new Date().toISOString(),
+      resolvedAt: null,
+    };
+
+    if (taskId) {
+      pausedBrowserSessions.set(taskId, {
+        mcpClient,
+        headless: Boolean(headless),
+        pausedAtUrl: observation.pageUrl,
+        pausedForAuth: Boolean(pausedForAuth),
+        observations: toPublicObservations(),
+        pausedAt: Date.now(),
+      });
+      keepSessionAlive = true;
+      await markPreviewPaused(taskId, {
+        reason,
+        url: observation.pageUrl,
+        pauseType: "hitl",
+      });
+    }
+
+    if (onCycleLog) {
+      await onCycleLog(
+        `Cycle ${cycle}: Paused as pending_form_approval (${approvalKind}) - ${reason}`
+      );
+    }
+
+    return {
+      status: "pending_form_approval",
+      summary: reason,
+      pendingApproval,
+      totalCycles: cycle - 1,
+      recoveryAttempts,
+      cycles,
+      observations: toPublicObservations(),
+    };
+  };
 
   try {
-    if (approvedActionRemaining && taskId && pausedBrowserSessions.has(taskId)) {
+    if (getTaskControlSignal(taskId) === "stop") {
+      return stopForUserRequest({ cycle: cycles.length + 1 });
+    }
+    if (resumeFromUserPause && taskId && pausedUserSessions.has(taskId)) {
+      const savedUserSession = pausedUserSessions.get(taskId);
+      pausedUserSessions.delete(taskId);
+      try {
+        await observeBrowserState(savedUserSession.mcpClient);
+        mcpClient = savedUserSession.mcpClient;
+        cycles = Array.isArray(savedUserSession.cycles)
+          ? [...savedUserSession.cycles]
+          : cycles;
+        if (Array.isArray(savedUserSession.observations)) {
+          for (const prevObs of savedUserSession.observations) {
+            recordObservation(prevObs);
+          }
+        }
+        recoveryAttempts = savedUserSession.recoveryAttempts ?? recoveryAttempts;
+        consecutiveFailures = savedUserSession.consecutiveFailures ?? 0;
+        authSubmitAttempts = savedUserSession.authSubmitAttempts ?? authSubmitAttempts;
+        hasAuthenticated = Boolean(savedUserSession.hasAuthenticated);
+        manualAuthPauseCount = savedUserSession.manualAuthPauseCount ?? manualAuthPauseCount;
+        await markPreviewResuming(taskId, mcpClient.cdpPort);
+        if (onCycleLog) {
+          await onCycleLog(
+            `Resumed existing Playwright session at ${savedUserSession.pausedAtUrl || "paused page"} (step ${cycles.length + 1}).`
+          );
+        }
+      } catch {
+        try {
+          await savedUserSession.mcpClient?.disconnect();
+        } catch {
+          // Ignore disconnect errors on stale session
+        }
+      }
+    } else if (approvedActionRemaining && taskId && pausedBrowserSessions.has(taskId)) {
       const savedSession = pausedBrowserSessions.get(taskId);
       pausedBrowserSessions.delete(taskId);
       try {
         await observeBrowserState(savedSession.mcpClient);
         mcpClient = savedSession.mcpClient;
+        if (Array.isArray(savedSession.observations)) {
+          for (const prevObs of savedSession.observations) {
+            recordObservation(prevObs);
+          }
+        }
+        savedSessionMeta = {
+          pausedAtUrl: savedSession.pausedAtUrl || "",
+          pausedForAuth: Boolean(savedSession.pausedForAuth),
+        };
+        await markPreviewResuming(taskId, mcpClient.cdpPort);
         if (onCycleLog) {
           await onCycleLog(
             `Resuming existing Playwright session at ${savedSession.pausedAtUrl || "paused page"}.`
@@ -408,28 +1012,323 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
       if (taskId) {
         await closePausedBrowserSession(taskId);
       }
-      if (approvedActionRemaining) {
+      if (approvedActionRemaining || resumeFromUserPause) {
         const sessionLostError = new Error(
           "Existing paused browser session is no longer active (server restarted or browser closed). Please re-run the task."
         );
         sessionLostError.status = 409;
         throw sessionLostError;
       }
-      mcpClient = await createPlaywrightMcpClient({ headless });
+      mcpClient = await createPlaywrightMcpClient({ headless, enableCdp: true });
+      if (taskId) {
+        preparePreviewSession(taskId, { cdpPort: mcpClient.cdpPort });
+      }
+    }
+
+    if (taskId && mcpClient) {
+      activeBrowserClients.set(taskId, mcpClient);
     }
 
     for (let cycle = cycles.length + 1; cycle <= maxCycles; cycle += 1) {
-      // 1. OBSERVE
-      const observation = await observeBrowserState(mcpClient);
-      if (observation.pageUrl || observation.snapshotText) {
-        observations.push(observation);
+      const signalStart = getTaskControlSignal(taskId);
+      if (signalStart === "stop") {
+        return stopForUserRequest({ cycle });
+      }
+      if (signalStart === "pause") {
+        const snapObs = await observeBrowserState(mcpClient).catch(() => ({
+          pageUrl: "",
+          pageTitle: "",
+          snapshotText: "",
+        }));
+        return pauseForUserRequest({ cycle, observation: snapObs });
       }
 
-      // 2. DECIDE (or execute pre-approved sensitive action on resume)
+      // 1. OBSERVE
+      const observation = await observeBrowserState(mcpClient);
+      recordObservation(observation);
+
+      if (taskId && mcpClient.cdpPort) {
+        await ensureStreamingStarted(
+          taskId,
+          mcpClient.cdpPort,
+          observation.pageUrl
+        );
+      }
+
+      const signalAfterObserve = getTaskControlSignal(taskId);
+      if (signalAfterObserve === "stop") {
+        return stopForUserRequest({ cycle });
+      }
+      if (signalAfterObserve === "pause") {
+        return pauseForUserRequest({ cycle, observation });
+      }
+
+      // Check if user manually completed login/MFA/CAPTCHA in the browser while paused
+      if (
+        approvedActionRemaining &&
+        (savedSessionMeta?.pausedForAuth ||
+          approvedActionRemaining.tool === "manual_auth_complete")
+      ) {
+        const activeChallenge = detectAuthChallenge(observation);
+        const stillLoginPage = isLoginPageObservation(observation);
+
+        if (approvedActionRemaining.tool === "manual_auth_complete") {
+          const prevAttempt = Number(approvedActionRemaining.args?.attempt ?? 1);
+          approvedActionRemaining = null;
+
+          if (activeChallenge?.type === "login_error") {
+            finalOutcomeStatus = "failed";
+            finalErrorMessage = `Authentication failed: "${activeChallenge.matchedText}" detected on page.`;
+            return {
+              status: "failed",
+              summary: finalErrorMessage,
+              totalCycles: cycle,
+              recoveryAttempts,
+              cycles,
+              observations: toPublicObservations(),
+            };
+          }
+
+          if (!stillLoginPage || prevAttempt >= 2) {
+            hasAuthenticated = true;
+            manualAuthPauseCount += 1;
+            const verification = {
+              passed: true,
+              pageChanged: true,
+              authenticated: true,
+              isAuthAttempt: true,
+              reason: stillLoginPage
+                ? `Manual verification approved by user on ${observation.pageUrl}; continuing task execution.`
+                : `Authentication verified from browser state (${observation.pageUrl}).`,
+            };
+            cycles.push({
+              cycle,
+              observedUrl: savedSessionMeta?.pausedAtUrl || observation.pageUrl,
+              thought: "Verified manual user authentication/confirmation in existing browser session.",
+              action: { tool: "manual_auth_complete", args: { url: observation.pageUrl } },
+              verification,
+              resultingUrl: observation.pageUrl,
+            });
+            if (onCycleLog) {
+              await onCycleLog(`Cycle ${cycle}: ${verification.reason}`);
+            }
+            continue;
+          }
+
+          if (!headless && prevAttempt < 2) {
+            manualAuthPauseCount += 1;
+            return pauseForHumanApproval({
+              cycle,
+              observation,
+              tool: "manual_auth_complete",
+              args: { url: observation.pageUrl, attempt: prevAttempt + 1 },
+              reason: `Authentication or verification is still pending on ${observation.pageUrl || "current page"}. Complete sign-in in the browser window before clicking Approve & Submit.`,
+              thought: "Waiting for user to finish authentication in the live browser.",
+              pausedForAuth: true,
+            });
+          }
+
+          finalOutcomeStatus = "failed";
+          finalErrorMessage =
+            "Authentication or verification was not completed in the browser.";
+          return {
+            status: "failed",
+            summary: finalErrorMessage,
+            totalCycles: cycle,
+            recoveryAttempts,
+            cycles,
+            observations: toPublicObservations(),
+          };
+        }
+
+        if (
+          savedSessionMeta?.pausedAtUrl &&
+          observation.pageUrl !== savedSessionMeta.pausedAtUrl &&
+          !stillLoginPage &&
+          (!activeChallenge || activeChallenge.type === "session_expired")
+        ) {
+          approvedActionRemaining = null;
+          hasAuthenticated = true;
+          const verification = {
+            passed: true,
+            pageChanged: true,
+            authenticated: true,
+            isAuthAttempt: true,
+            reason: `Authentication already completed in browser (${observation.pageUrl}). Resuming remaining task.`,
+          };
+          cycles.push({
+            cycle,
+            observedUrl: savedSessionMeta.pausedAtUrl,
+            thought: "User already completed authentication in the browser session.",
+            action: { tool: "manual_auth_complete", args: { url: observation.pageUrl } },
+            verification,
+            resultingUrl: observation.pageUrl,
+          });
+          if (onCycleLog) {
+            await onCycleLog(`Cycle ${cycle}: ${verification.reason}`);
+          }
+          continue;
+        }
+      }
+
+      // Proactive detection of CAPTCHA, MFA, or expired session before asking Gemini to act
+      const alreadyManuallyApprovedUrl = cycles.some(
+        (c) =>
+          c?.action?.tool === "manual_auth_complete" &&
+          c?.resultingUrl === observation.pageUrl
+      );
+      if (!approvedActionRemaining && !alreadyManuallyApprovedUrl) {
+        const pageChallenge = detectAuthChallenge(observation);
+        const isSearchBlocker =
+          pageChallenge?.type === "captcha" &&
+          /google\.|bing\.com/i.test(observation.pageUrl || "") &&
+          recoveryAttempts < 2 &&
+          cycles.length <= 6;
+
+        if (isSearchBlocker) {
+          recoveryAttempts += 1;
+          cycles.push({
+            cycle,
+            observedUrl: observation.pageUrl,
+            thought:
+              "Search engine presented a CAPTCHA wall; abandoning this search page and switching to an alternative accessible search engine or website without attempting to bypass CAPTCHA.",
+            action: { tool: "search_engine_fallback", args: { url: observation.pageUrl } },
+            verification: {
+              passed: false,
+              pageChanged: false,
+              reason:
+                "Blocked by search engine CAPTCHA; navigate directly to https://duckduckgo.com/ or a relevant public domain website instead.",
+            },
+            recoveryHint:
+              "Navigate to https://duckduckgo.com/ or directly open an accessible domain site for this task.",
+            resultingUrl: observation.pageUrl,
+          });
+          if (onCycleLog) {
+            await onCycleLog(
+              `Cycle ${cycle}: Search engine CAPTCHA encountered; switching to alternative search source.`
+            );
+          }
+        } else if (pageChallenge?.type === "captcha" || pageChallenge?.type === "mfa") {
+          const label =
+            pageChallenge.type === "captcha"
+              ? "CAPTCHA / human verification"
+              : "Multi-factor authentication (MFA / OTP)";
+
+          if (!headless && manualAuthPauseCount < 2) {
+            manualAuthPauseCount += 1;
+            return pauseForHumanApproval({
+              cycle,
+              observation,
+              tool: "manual_auth_complete",
+              args: { url: observation.pageUrl },
+              reason: `${label} detected on ${observation.pageUrl || "current page"}. Complete verification in the browser window, then click Approve & Submit to resume.`,
+              thought: `${label} requires direct human interaction.`,
+              pausedForAuth: true,
+            });
+          }
+
+          finalOutcomeStatus = "failed";
+          finalErrorMessage = `Blocked by ${label} ("${pageChallenge.matchedText}") on ${observation.pageUrl}.`;
+          return {
+            status: "failed",
+            summary: finalErrorMessage,
+            totalCycles: cycle,
+            recoveryAttempts,
+            cycles,
+            observations: toPublicObservations(),
+          };
+        }
+
+        if (
+          hasAuthenticated &&
+          (pageChallenge?.type === "session_expired" ||
+            isLoginPageObservation(observation)) &&
+          (!hasTestAccount || authSubmitAttempts >= 2)
+        ) {
+          if (!headless && manualAuthPauseCount < 2) {
+            manualAuthPauseCount += 1;
+            return pauseForHumanApproval({
+              cycle,
+              observation,
+              tool: "manual_auth_complete",
+              args: { url: observation.pageUrl },
+              reason: `Session expired or redirected to login on ${observation.pageUrl}. Please re-authenticate in the browser window, then click Approve & Submit to resume.`,
+              thought: "Session expired mid-task and requires human re-authentication.",
+              pausedForAuth: true,
+            });
+          }
+
+          finalOutcomeStatus = "failed";
+          finalErrorMessage = `Session expired or redirected to login on ${observation.pageUrl}.`;
+          return {
+            status: "failed",
+            summary: finalErrorMessage,
+            totalCycles: cycle,
+            recoveryAttempts,
+            cycles,
+            observations: toPublicObservations(),
+          };
+        }
+      }
+
+      // 2. DECIDE (or execute pre-approved sensitive action / user choice on resume)
       let decision;
       let isPreApproved = false;
 
-      if (approvedActionRemaining) {
+      if (approvedActionRemaining?.tool === "user_input_resolved") {
+        const resArgs = approvedActionRemaining.args ?? {};
+        approvedActionRemaining = null;
+        const selectedOpt = resArgs.selectedOption ?? null;
+        const providedObj = resArgs.providedFields ?? null;
+        const logParts = [];
+        if (selectedOpt?.title) {
+          logParts.push(`Selected option: "${selectedOpt.title}"${selectedOpt.url ? ` (${selectedOpt.url})` : ""}`);
+        }
+        if (providedObj && Object.keys(providedObj).length > 0) {
+          logParts.push(`Provided user fields: ${Object.keys(providedObj).join(", ")}`);
+        }
+        const summaryNote = logParts.join(" · ") || "User input confirmed.";
+        cycles.push({
+          cycle,
+          observedUrl: observation.pageUrl,
+          thought: summaryNote,
+          action: {
+            tool: "user_input_resolved",
+            args: {
+              approvalKind: resArgs.approvalKind ?? "confirm_action",
+              ...(selectedOpt ? { selectedOption: selectedOpt } : {}),
+              ...(providedObj ? { providedKeys: Object.keys(providedObj) } : {}),
+            },
+          },
+          verification: {
+            passed: true,
+            pageChanged: false,
+            reason: summaryNote,
+          },
+          resultingUrl: observation.pageUrl,
+        });
+        if (onCycleLog) {
+          await onCycleLog(`Cycle ${cycle}: ${summaryNote}`);
+        }
+
+        if (
+          selectedOpt?.url &&
+          /^https?:\/\//i.test(selectedOpt.url) &&
+          selectedOpt.url !== observation.pageUrl
+        ) {
+          decision = {
+            thought: `Opening user-selected option: ${selectedOpt.title}`,
+            decisionType: "act",
+            toolName: "browser_navigate",
+            actionArgs: { url: selectedOpt.url },
+            finalSummary: null,
+            requiresApproval: false,
+          };
+          isPreApproved = true;
+        } else {
+          continue;
+        }
+      } else if (approvedActionRemaining) {
         decision = {
           thought: "Executing human-approved action in the existing browser session.",
           decisionType: "act",
@@ -441,12 +1340,94 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
         isPreApproved = true;
         approvedActionRemaining = null;
       } else {
-        decision = await decideNextAction(taskContext, observation, cycles);
+        const { signal: thinkSignal, release } = acquireTaskControlAbort(taskId);
+        const visitedPages = Array.from(observationsByUrl.values()).map(
+          ({ pageUrl, pageTitle }) => ({ pageUrl, pageTitle })
+        );
+        try {
+          decision = await decideNextAction(taskContext, observation, cycles, {
+            signal: thinkSignal,
+            visitedPages,
+            cycle,
+            maxCycles,
+          });
+        } catch (decideError) {
+          const ctrlNow = getTaskControlSignal(taskId);
+          if (ctrlNow === "stop") {
+            return stopForUserRequest({ cycle });
+          }
+          if (
+            ctrlNow === "pause" &&
+            (decideError?.name === "AbortError" ||
+              decideError?.category === "ABORTED")
+          ) {
+            return pauseForUserRequest({ cycle, observation });
+          }
+          throw decideError;
+        } finally {
+          release();
+        }
+      }
+
+      const signalAfterDecide = getTaskControlSignal(taskId);
+      if (signalAfterDecide === "stop") {
+        return stopForUserRequest({ cycle });
+      }
+      if (signalAfterDecide === "pause") {
+        return pauseForUserRequest({ cycle, observation });
+      }
+
+      if (decision.decisionType === "request_user_input") {
+        const kind = decision.userPromptType || "confirm_action";
+        return pauseForHumanApproval({
+          cycle,
+          observation,
+          tool: "user_input_resolved",
+          args: { url: observation.pageUrl, approvalKind: kind },
+          reason:
+            decision.promptReason ||
+            decision.thought ||
+            "Your input or selection is required before proceeding.",
+          thought: decision.thought,
+          pausedForAuth: false,
+          approvalKind: kind,
+          candidateOptions: decision.candidateOptions ?? [],
+          missingFields: decision.missingFields ?? [],
+        });
       }
 
       if (decision.decisionType !== "act") {
+        const challengeNow = detectAuthChallenge(observation);
+        const missingCredsOrChallenge =
+          decision.decisionType === "cannot_complete" &&
+          !headless &&
+          manualAuthPauseCount < 2 &&
+          challengeNow?.type !== "login_error" &&
+          (isLoginPageObservation(observation) ||
+            /\b(credential|login|sign\s*in|password|captcha|mfa|otp|2fa|auth)\b/i.test(
+              `${decision.finalSummary ?? ""} ${decision.thought ?? ""}`
+            ));
+
+        if (missingCredsOrChallenge) {
+          manualAuthPauseCount += 1;
+          return pauseForHumanApproval({
+            cycle,
+            observation,
+            tool: "manual_auth_complete",
+            args: { url: observation.pageUrl },
+            reason: `User authentication required on ${observation.pageUrl || "current page"}: ${decision.finalSummary || decision.thought} Sign in manually in the browser window, then click Approve & Submit to resume.`,
+            thought: decision.thought,
+            pausedForAuth: true,
+          });
+        }
+
         const finalStatus =
           decision.decisionType === "complete" ? "completed" : "failed";
+        finalOutcomeStatus = finalStatus;
+        finalErrorMessage =
+          finalStatus === "failed"
+            ? decision.finalSummary || decision.thought
+            : null;
 
         if (onCycleLog) {
           await onCycleLog(
@@ -460,71 +1441,48 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
           totalCycles: cycle,
           recoveryAttempts,
           cycles,
-          observations: observations.slice(-3),
+          observations: toPublicObservations(),
         };
       }
 
-      // Check Human Approval gate before executing sensitive actions (form submit / checkout)
+      // Check Human Approval gate before executing sensitive actions (form submit / checkout / login)
       if (!isPreApproved) {
-        const risk = assessActionRisk(decision, taskContext);
+        const risk = assessActionRisk(decision, taskContext, observation);
         if (risk.requiresApproval) {
-          const maskedArgs = maskSecretsInValue(
-            decision.actionArgs ?? {},
-            secrets
-          );
-          const reminderIntervalMinutes =
-            typeof taskContext.preferences?.reminderMinutes === "number" &&
-            taskContext.preferences.reminderMinutes > 0
-              ? taskContext.preferences.reminderMinutes
-              : 15;
-
-          const pendingApproval = {
-            action: {
-              tool: decision.toolName,
-              args: maskedArgs,
-            },
-            filledFieldsPreview: extractFilledFieldsPreview(cycles),
+          return pauseForHumanApproval({
+            cycle,
+            observation,
+            tool: decision.toolName,
+            args: decision.actionArgs ?? {},
             reason: risk.reason,
             thought: decision.thought,
-            decision: "pending",
-            reminderCount: 0,
-            lastReminderAt: null,
-            reminderIntervalMinutes,
-            requestedAt: new Date().toISOString(),
-            resolvedAt: null,
-          };
-
-          if (taskId) {
-            pausedBrowserSessions.set(taskId, {
-              mcpClient,
-              headless: Boolean(headless),
-              pausedAtUrl: observation.pageUrl,
-              pausedAt: Date.now(),
-            });
-            keepSessionAlive = true;
-          }
-
-          if (onCycleLog) {
-            await onCycleLog(
-              `Cycle ${cycle}: Paused as pending_form_approval - ${risk.reason}`
-            );
-          }
-
-          return {
-            status: "pending_form_approval",
-            summary: risk.reason,
-            pendingApproval,
-            totalCycles: cycle - 1,
-            recoveryAttempts,
-            cycles,
-            observations: observations.slice(-3),
-          };
+            pausedForAuth: isAuthAction(decision, risk.reason, observation),
+          });
         }
       }
 
-      // 3. ACT (with error recovery so one failed action does not crash the task)
+      // 3. ACT (highlight target element, execute tool, clear highlight)
       let actionOutcome;
       let actionError = null;
+      const highlightPayload = buildActionHighlightPayload(decision, observation);
+      if (taskId && highlightPayload) {
+        setPreviewHighlight(taskId, highlightPayload);
+        const holdCompleted = await sleepInterruptible(
+          HIGHLIGHT_PREVIEW_HOLD_MS,
+          taskId
+        );
+        if (!holdCompleted) {
+          clearPreviewHighlight(taskId);
+          const ctrlNow = getTaskControlSignal(taskId);
+          if (ctrlNow === "stop") {
+            return stopForUserRequest({ cycle });
+          }
+          if (ctrlNow === "pause") {
+            return pauseForUserRequest({ cycle, observation });
+          }
+        }
+      }
+
       try {
         actionOutcome = await executeBrowserAction(
           mcpClient,
@@ -532,32 +1490,69 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
           taskContext
         );
       } catch (err) {
+        if (getTaskControlSignal(taskId) === "stop") {
+          clearPreviewHighlight(taskId);
+          return stopForUserRequest({ cycle });
+        }
         actionError = err instanceof Error ? err.message : "Action threw an error.";
         actionOutcome = {
           toolName: decision.toolName,
           cleanArgs: decision.actionArgs ?? {},
           toolResult: { isError: true, output: actionError },
         };
+      } finally {
+        if (taskId && highlightPayload) {
+          clearPreviewHighlight(taskId);
+        }
       }
 
-      // 4. VERIFY (wait for navigation/transition after pre-approved submit/login actions)
-      const isApprovedAuth =
-        isPreApproved && isAuthAction(decision, approvedReason);
+      if (getTaskControlSignal(taskId) === "stop") {
+        return stopForUserRequest({ cycle });
+      }
+
+      // 4. VERIFY (wait for navigation/transition after interactive clicks/submits)
+      const isInteractiveSubmitTool =
+        actionOutcome.toolName === "browser_click" ||
+        actionOutcome.toolName === "browser_press_key" ||
+        (actionOutcome.toolName === "browser_type" &&
+          Boolean(decision.actionArgs?.submit));
+      const isAuthSubmit =
+        isInteractiveSubmitTool &&
+        isAuthAction(decision, isPreApproved ? approvedReason : "", observation);
+      if (isAuthSubmit) {
+        authSubmitAttempts += 1;
+      }
+
       const shouldWaitForNav =
         isPreApproved ||
+        isAuthSubmit ||
         actionOutcome.toolName === "browser_click" ||
         actionOutcome.toolName === "browser_press_key";
       const afterObservation = await waitAndObserveAfterAction(
         mcpClient,
         observation,
-        shouldWaitForNav && !actionOutcome.toolResult?.isError
+        shouldWaitForNav && !actionOutcome.toolResult?.isError,
+        taskId
       );
+      recordObservation(afterObservation);
+      if (getTaskControlSignal(taskId) === "stop") {
+        return stopForUserRequest({ cycle });
+      }
+      if (taskId && mcpClient.cdpPort) {
+        await syncPreviewTarget(taskId, afterObservation.pageUrl);
+      }
       const verification = verifyActionOutcome(
         observation,
         afterObservation,
         actionOutcome,
-        { isApprovedAuth }
+        { isAuthAttempt: isAuthSubmit }
       );
+      if (isAuthSubmit) {
+        verification.isAuthAttempt = true;
+      }
+      if (verification.authenticated) {
+        hasAuthenticated = true;
+      }
 
       let recoveryHint = null;
       if (!verification.passed) {
@@ -566,12 +1561,7 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
         recoveryHint =
           "Action failed. Re-inspect the latest snapshot refs or try an alternative navigation/selector.";
 
-        // Wait briefly for dynamic page transitions before the next Observe cycle
-        try {
-          await mcpClient.callTool("browser_wait_for", { time: 1 });
-        } catch {
-          // Ignore wait failures during recovery
-        }
+        await sleepInterruptible(800, taskId);
       } else {
         consecutiveFailures = 0;
       }
@@ -582,7 +1572,11 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
         thought: decision.thought,
         action: {
           tool: actionOutcome.toolName,
-          args: maskSecretsInValue(actionOutcome.cleanArgs, secrets),
+          args: maskSensitiveActionArgs(
+            actionOutcome.toolName,
+            actionOutcome.cleanArgs,
+            secrets
+          ),
         },
         verification,
         ...(recoveryHint ? { recoveryHint } : {}),
@@ -597,29 +1591,99 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
         );
       }
 
-      if (consecutiveFailures >= maxConsecutiveFailures) {
+      const signalEndCycle = getTaskControlSignal(taskId);
+      if (signalEndCycle === "stop") {
+        return stopForUserRequest({ cycle });
+      }
+      if (signalEndCycle === "pause") {
+        return pauseForUserRequest({ cycle, observation: afterObservation });
+      }
+
+      // Handle MFA/CAPTCHA triggered immediately after submitting login
+      if (verification.challenge && !headless && manualAuthPauseCount < 2) {
+        manualAuthPauseCount += 1;
+        return pauseForHumanApproval({
+          cycle: cycle + 1,
+          observation: afterObservation,
+          tool: "manual_auth_complete",
+          args: { url: afterObservation.pageUrl },
+          reason: `${verification.challenge.type.toUpperCase()} verification required on ${afterObservation.pageUrl}. Complete verification in the browser window, then click Approve & Submit to resume.`,
+          thought: verification.reason,
+          pausedForAuth: true,
+        });
+      }
+
+      // Stop immediately on explicit invalid-credentials auth failure or repeated login loop
+      if (isAuthSubmit && verification.authError) {
+        finalOutcomeStatus = "failed";
+        finalErrorMessage = `Authentication failed on ${afterObservation.pageUrl || observation.pageUrl}: "${verification.authError}"`;
         return {
           status: "failed",
-          summary: `Stopped after ${consecutiveFailures} consecutive browser action failures. Last error: ${verification.reason}`,
+          summary: finalErrorMessage,
           totalCycles: cycle,
           recoveryAttempts,
           cycles,
-          observations: observations.slice(-3),
+          observations: toPublicObservations(),
+        };
+      }
+
+      if (isAuthSubmit && !hasAuthenticated && authSubmitAttempts >= 3) {
+        finalOutcomeStatus = "failed";
+        finalErrorMessage = `Stopped to avoid a repeated login loop after ${authSubmitAttempts} authentication attempts.`;
+        return {
+          status: "failed",
+          summary: finalErrorMessage,
+          totalCycles: cycle,
+          recoveryAttempts,
+          cycles,
+          observations: toPublicObservations(),
+        };
+      }
+
+      if (consecutiveFailures >= maxConsecutiveFailures) {
+        finalOutcomeStatus = "failed";
+        finalErrorMessage = `Stopped after ${consecutiveFailures} consecutive browser action failures. Last error: ${verification.reason}`;
+        return {
+          status: "failed",
+          summary: finalErrorMessage,
+          totalCycles: cycle,
+          recoveryAttempts,
+          cycles,
+          observations: toPublicObservations(),
         };
       }
     }
 
+    finalOutcomeStatus = "failed";
+    finalErrorMessage = `Stopped after reaching max cycles (${maxCycles}).`;
     return {
       status: "failed",
-      summary: `Stopped after reaching max cycles (${maxCycles}).`,
+      summary: finalErrorMessage,
       totalCycles: maxCycles,
       recoveryAttempts,
       cycles,
-      observations: observations.slice(-3),
+      observations: toPublicObservations(),
     };
+  } catch (err) {
+    if (taskId && getTaskControlSignal(taskId) === "stop") {
+      return stopForUserRequest({ cycle: cycles.length + 1 });
+    }
+    finalOutcomeStatus = "failed";
+    finalErrorMessage = err instanceof Error ? err.message : "Browser loop failed.";
+    throw err;
   } finally {
+    if (taskId) {
+      activeBrowserClients.delete(taskId);
+      clearTaskControlSignal(taskId);
+    }
     if (mcpClient && !keepSessionAlive) {
-      await mcpClient.disconnect();
+      if (taskId) {
+        await finalizePreviewSession(taskId, {
+          finalStatus: finalOutcomeStatus,
+          errorMessage: finalErrorMessage,
+        });
+      }
+      await mcpClient.disconnect().catch(() => {});
     }
   }
 }
