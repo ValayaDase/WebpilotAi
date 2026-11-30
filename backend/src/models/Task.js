@@ -103,6 +103,22 @@ function maskPreferencesCredentials(preferences = {}) {
         : acct
     );
   }
+  if (
+    safePrefs.uploadedDocuments &&
+    typeof safePrefs.uploadedDocuments === "object"
+  ) {
+    const cleanDocs = {};
+    for (const [k, doc] of Object.entries(safePrefs.uploadedDocuments)) {
+      if (doc && typeof doc === "object") {
+        cleanDocs[k] = {
+          docId: doc.docId,
+          originalName: doc.originalName,
+          uploadedAt: doc.uploadedAt,
+        };
+      }
+    }
+    safePrefs.uploadedDocuments = cleanDocs;
+  }
   return safePrefs;
 }
 

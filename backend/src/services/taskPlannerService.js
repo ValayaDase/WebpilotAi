@@ -15,8 +15,9 @@ Rules:
   3. Cross-compare findings, remove duplicates, flag unavailable/outdated options, compute price differences where numeric prices exist, and rank options by user fit.
 - When requiresApplicationOrForm is true:
   1. First discover and extract matching opportunities/services and present them for user selection & approval (requiresApproval: true).
-  2. After user approves an option, open that exact listing and fill only fields available in user-provided profile/data (pausing with requiresApproval: true to ask the user if essential info is missing; NEVER invent personal details).
-  3. Always set requiresApproval: true before final submission, application, registration, booking, or checkout/payment.
+  2. After user approves an option, open that exact listing's actual Apply / Application / Careers form — NEVER navigate to or fill generic "Contact Us", "Support", or "Feedback" forms as a substitute for a job/internship application.
+  3. Inspect ALL required fields AND required document uploads (e.g. Resume PDF) on the form at once, fill fields available in userProfile/uploadedDocuments, and if any fields or documents are missing, pause once with requiresApproval: true to ask the user for the full missing checklist at once; NEVER invent personal details.
+  4. Always set requiresApproval: true before final submission, application, registration, booking, or checkout/payment.
 - For product shopping/comparison tasks without explicit purchase approval: never place orders or initiate checkout; stop after comparing and ranking exact product pages.
 - Never include passwords or raw secrets in plan descriptions.
 - Return JSON matching the requested schema only.

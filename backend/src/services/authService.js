@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import User from "../models/User.js";
+import User, { sanitizeUserProfile } from "../models/User.js";
 import { isDatabaseConnected } from "../config/db.js";
 
 const inMemoryUsers = [];
@@ -125,6 +125,10 @@ export async function registerUser({ name, email, password }) {
       name: trimmedName,
       email: normalizedEmail,
       passwordHash,
+      profile: {
+        fullName: trimmedName,
+        email: normalizedEmail,
+      },
     });
     const user = created.toJSON();
     return { user, token: issueAuthToken(user) };
@@ -139,6 +143,10 @@ export async function registerUser({ name, email, password }) {
     id: userId,
     name: trimmedName,
     email: normalizedEmail,
+    profile: sanitizeUserProfile({
+      fullName: trimmedName,
+      email: normalizedEmail,
+    }),
     createdAt: new Date().toISOString(),
   };
   inMemoryUsers.push({ ...user, passwordHash });
@@ -169,6 +177,7 @@ export async function authenticateUser({ email, password }) {
     id: found.id,
     name: found.name,
     email: found.email,
+    profile: sanitizeUserProfile(found.profile),
     createdAt: found.createdAt,
   };
   return { user, token: issueAuthToken(user) };
@@ -186,6 +195,83 @@ export async function findUserById(userId) {
     id: found.id,
     name: found.name,
     email: found.email,
+    profile: sanitizeUserProfile(found.profile),
+    createdAt: found.createdAt,
+  };
+}
+
+export async function getRawUserProfile(userId) {
+  if (!userId) return {};
+  if (isDatabaseConnected()) {
+    const doc = await User.findOne({ userId }).exec();
+    return doc?.profile ? doc.profile.toObject?.() ?? doc.profile : {};
+  }
+  const found = inMemoryUsers.find((u) => u.id === userId);
+  return found?.profile ? { ...found.profile } : {};
+}
+
+export async function updateUserProfile(userId, updates = {}) {
+  const allowedKeys = [
+    "fullName",
+    "email",
+    "phone",
+    "address",
+    "location",
+    "age",
+    "professionalLink",
+    "portfolioOrResumeUrl",
+    "experienceSummary",
+    "resumeDocument",
+  ];
+
+  const cleanUpdates = {};
+  for (const key of allowedKeys) {
+    if (updates[key] !== undefined) {
+      cleanUpdates[key] =
+        typeof updates[key] === "string" ? updates[key].trim() : updates[key];
+    }
+  }
+  if (cleanUpdates.address !== undefined && cleanUpdates.location === undefined) {
+    cleanUpdates.location = cleanUpdates.address;
+  } else if (cleanUpdates.location !== undefined && cleanUpdates.address === undefined) {
+    cleanUpdates.address = cleanUpdates.location;
+  }
+  if (
+    cleanUpdates.professionalLink !== undefined &&
+    cleanUpdates.portfolioOrResumeUrl === undefined
+  ) {
+    cleanUpdates.portfolioOrResumeUrl = cleanUpdates.professionalLink;
+  } else if (
+    cleanUpdates.portfolioOrResumeUrl !== undefined &&
+    cleanUpdates.professionalLink === undefined
+  ) {
+    cleanUpdates.professionalLink = cleanUpdates.portfolioOrResumeUrl;
+  }
+
+  if (isDatabaseConnected()) {
+    const doc = await User.findOne({ userId }).exec();
+    if (!doc) return null;
+    const current = doc.profile?.toObject?.() ?? doc.profile ?? {};
+    doc.profile = {
+      ...current,
+      ...cleanUpdates,
+    };
+    doc.markModified("profile");
+    await doc.save();
+    return doc.toJSON();
+  }
+
+  const found = inMemoryUsers.find((u) => u.id === userId);
+  if (!found) return null;
+  found.profile = {
+    ...(found.profile ?? {}),
+    ...cleanUpdates,
+  };
+  return {
+    id: found.id,
+    name: found.name,
+    email: found.email,
+    profile: sanitizeUserProfile(found.profile),
     createdAt: found.createdAt,
   };
 }

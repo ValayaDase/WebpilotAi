@@ -444,7 +444,13 @@ const activeApprovalResolutions = new Set();
  */
 export async function resolveTaskApproval(
   task,
-  { approved, comment = "", selectedOption = null, providedFields = null },
+  {
+    approved,
+    comment = "",
+    selectedOption = null,
+    providedFields = null,
+    uploadedDocuments = null,
+  },
   persistUpdate,
   options = {}
 ) {
@@ -509,6 +515,19 @@ export async function resolveTaskApproval(
           ? updatedPreferences.userProfile
           : {}),
         ...cleanProvidedFields,
+      };
+    }
+    if (
+      uploadedDocuments &&
+      typeof uploadedDocuments === "object" &&
+      Object.keys(uploadedDocuments).length > 0
+    ) {
+      updatedPreferences.uploadedDocuments = {
+        ...(typeof updatedPreferences.uploadedDocuments === "object" &&
+        updatedPreferences.uploadedDocuments !== null
+          ? updatedPreferences.uploadedDocuments
+          : {}),
+        ...uploadedDocuments,
       };
     }
 

@@ -11,6 +11,8 @@ import type {
   HealthResponse,
   PreviewSnapshotResponse,
   PreviewTokenResponse,
+  SavedDocumentRef,
+  SavedUserProfile,
   ScheduleRunResponse,
   SchedulesResponse,
   Task,
@@ -144,6 +146,40 @@ export function fetchCurrentUser(): Promise<{ success: boolean; user: AuthUser }
   return apiRequest<{ success: boolean; user: AuthUser }>("/api/auth/me", {
     method: "GET",
     cache: "no-store",
+  });
+}
+
+export function updateUserProfile(
+  profile: Partial<SavedUserProfile>
+): Promise<{ success: boolean; message: string; user: AuthUser }> {
+  return apiRequest<{ success: boolean; message: string; user: AuthUser }>(
+    "/api/auth/profile",
+    {
+      method: "PUT",
+      body: JSON.stringify(profile),
+    }
+  );
+}
+
+export function uploadUserDocument(payload: {
+  fileName: string;
+  mimeType: string;
+  dataBase64: string;
+  saveToProfile?: boolean;
+}): Promise<{
+  success: boolean;
+  message: string;
+  document: SavedDocumentRef;
+  user: AuthUser;
+}> {
+  return apiRequest<{
+    success: boolean;
+    message: string;
+    document: SavedDocumentRef;
+    user: AuthUser;
+  }>("/api/auth/documents", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 

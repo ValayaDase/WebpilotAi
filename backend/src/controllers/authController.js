@@ -1,4 +1,9 @@
-import { authenticateUser, registerUser } from "../services/authService.js";
+import {
+  authenticateUser,
+  registerUser,
+  updateUserProfile,
+} from "../services/authService.js";
+import { saveUploadedDocument } from "../services/documentService.js";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -72,4 +77,70 @@ export async function getMe(req, res) {
     success: true,
     user: req.user,
   });
+}
+
+export async function saveProfile(req, res, next) {
+  try {
+    const updatedUser = await updateUserProfile(req.user.id, req.body ?? {});
+    if (!updatedUser) {
+      return res.status(404).json({
+        success: false,
+        message: "Account not found.",
+      });
+    }
+    return res.status(200).json({
+      success: true,
+      message: "Basic profile saved.",
+      user: updatedUser,
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function uploadUserDocument(req, res, next) {
+  try {
+    const {
+      fileName,
+      mimeType,
+      dataBase64,
+      saveToProfile = false,
+    } = req.body ?? {};
+
+    if (typeof fileName !== "string" || !fileName.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid file name.",
+      });
+    }
+
+    const docRecord = await saveUploadedDocument({
+      userId: req.user.id,
+      fileName,
+      mimeType,
+      dataBase64,
+    });
+
+    let updatedUser = req.user;
+    if (saveToProfile) {
+      updatedUser = await updateUserProfile(req.user.id, {
+        resumeDocument: docRecord,
+      });
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: "Document uploaded safely.",
+      document: {
+        docId: docRecord.docId,
+        originalName: docRecord.originalName,
+        mimeType: docRecord.mimeType,
+        sizeBytes: docRecord.sizeBytes,
+        uploadedAt: docRecord.uploadedAt,
+      },
+      user: updatedUser,
+    });
+  } catch (error) {
+    return next(error);
+  }
 }

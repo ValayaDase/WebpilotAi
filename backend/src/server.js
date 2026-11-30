@@ -22,7 +22,7 @@ app.use(
     allowedHeaders: ["Content-Type", "Authorization", "x-preview-token"],
   })
 );
-app.use(express.json({ limit: "6mb" }));
+app.use(express.json({ limit: "12mb" }));
 
 // Core API routes
 app.use("/api/health", healthRoutes);

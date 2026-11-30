@@ -37,6 +37,7 @@ const TOOL_ALLOWED_ARGS = {
   browser_fill_form: new Set(["fields"]),
   browser_press_key: new Set(["key"]),
   browser_select_option: new Set(["target", "element", "values"]),
+  browser_file_upload: new Set(["paths"]),
   browser_wait_for: new Set(["time", "text", "textGone"]),
   browser_tabs: new Set(["action", "index", "url", "isolatedContext"]),
   batch_inspect_urls: new Set(["urls"]),
@@ -194,7 +195,9 @@ Rules:
   * When multiple supplier logins are provided in preferences.testAccounts or testAccount, use each site's matching username and "{{TEST_PASSWORD_1}}" / "{{TEST_PASSWORD_2}}" / "{{TEST_PASSWORD}}" placeholder cleanly to sign in on that site before comparing or filling carts.
 - APPLICATIONS & FORM FILLING:
   * CRITICAL: When requiresApplicationOrForm is true (user wants to apply, register, book, or fill a form after approval), DO NOT return decisionType: "complete" right after listing options! Once candidate opportunities are observed, return decisionType: "request_user_input" with userPromptType: "select_option", candidateOptions (including exact observed URLs), and missingFields (for essential applicant fields missing from User Preferences userProfile).
-  * Once an option is selected and the application/registration/booking form is open, inspect required fields. If ANY essential fields are missing from userProfile/instruction, return decisionType: "request_user_input" with userPromptType: "provide_details" and exact missingFields. NEVER invent personal info, contact numbers, emails, resumes, or experience.
+  * NEVER USE CONTACT/SUPPORT FORMS FOR JOB APPLICATIONS: When applying for a job or internship, NEVER navigate to or fill generic "/contact", "Contact Us", "Support", "Feedback", or "Newsletter" forms as a substitute! Open ONLY the actual job/internship Apply or Application form for the selected listing. If no application form exists on that site, check another verified listing or explain via "cannot_complete".
+  * ONE-SHOT MISSING DETAILS & DOCUMENTS CHECKLIST: Once the actual application/registration/booking form is open, inspect ALL required text fields, dropdowns, AND file upload inputs (<input type="file">, Resume PDF, Cover Letter, ID, etc.) across the visible form. Cross-check against preferences.userProfile and preferences.uploadedDocuments. If ANY essential fields or required documents are missing, return ONE single decisionType: "request_user_input" with userPromptType: "provide_details" listing ALL missing text fields AND all required document uploads (fieldType: "file", clear labels like "Resume PDF") together so the user provides/uploads everything at once! NEVER invent personal info, addresses, phone numbers, emails, resumes, or experience.
+  * FILE UPLOADS: When a form has a file-upload control and the matching filePathPlaceholder (e.g. "{{DOC_PATH_RESUME}}") exists in preferences.uploadedDocuments: first click the file-upload input/button using "browser_click", then when the file chooser appears call "browser_file_upload" with actionArgs.paths: ["{{DOC_PATH_...}}"].
   * Fill available fields using "browser_fill_form" / "browser_type" / "browser_select_option", and never put submit/apply/checkout buttons inside "browser_fill_form" fields.
   * For final form submission, application submit, booking, or checkout: ALWAYS emit decisionType: "act" with toolName: "browser_click" targeting the Submit/Apply/Confirm button and set requiresApproval: true (never use request_user_input to ask for submit confirmation — clicking the button triggers human approval directly).
 - SNAPSHOT REFS & SCHEMA:
@@ -505,6 +508,12 @@ function resolveSecretPlaceholders(value, preferences = {}) {
       ? multiAccounts[0].password
       : "");
 
+  const uploadedDocs =
+    preferences?.uploadedDocuments &&
+    typeof preferences.uploadedDocuments === "object"
+      ? preferences.uploadedDocuments
+      : {};
+
   if (typeof value === "string") {
     let resolved = value;
     if (fallbackPassword) {
@@ -518,6 +527,17 @@ function resolveSecretPlaceholders(value, preferences = {}) {
         );
       }
     });
+    for (const [docKey, docInfo] of Object.entries(uploadedDocs)) {
+      if (docInfo && typeof docInfo === "object" && docInfo.filePath) {
+        const normalizedKey = docKey
+          .replace(/[^a-zA-Z0-9_]/g, "_")
+          .toUpperCase();
+        resolved = resolved.replaceAll(
+          `{{DOC_PATH_${normalizedKey}}}`,
+          docInfo.filePath
+        );
+      }
+    }
     return resolved;
   }
   if (Array.isArray(value)) {

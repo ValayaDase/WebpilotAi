@@ -56,6 +56,21 @@ export function sanitizePreferencesForPrompt(preferences = {}) {
           : "Not provided",
       }));
   }
+  if (safe.uploadedDocuments && typeof safe.uploadedDocuments === "object") {
+    const cleanDocs = {};
+    for (const [docKey, docInfo] of Object.entries(safe.uploadedDocuments)) {
+      if (docInfo && typeof docInfo === "object" && docInfo.originalName) {
+        const normalizedKey = docKey
+          .replace(/[^a-zA-Z0-9_]/g, "_")
+          .toUpperCase();
+        cleanDocs[docKey] = {
+          originalName: docInfo.originalName,
+          filePathPlaceholder: `{{DOC_PATH_${normalizedKey}}}`,
+        };
+      }
+    }
+    safe.uploadedDocuments = cleanDocs;
+  }
   return safe;
 }
 

@@ -19,10 +19,45 @@ export interface SiteTestAccount extends TestAccountConfig {
   site: string;
 }
 
+export interface SavedDocumentRef {
+  docId: string;
+  originalName: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  uploadedAt?: string;
+}
+
+export interface UserProfileConfig {
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  address?: string;
+  location?: string;
+  age?: string;
+  professionalLink?: string;
+  portfolioOrResumeUrl?: string;
+  experienceSummary?: string;
+  [key: string]: string | undefined;
+}
+
+export interface SavedUserProfile {
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  address?: string;
+  location?: string;
+  age?: string;
+  professionalLink?: string;
+  portfolioOrResumeUrl?: string;
+  experienceSummary?: string;
+  resumeDocument?: SavedDocumentRef | null;
+}
+
 export interface AuthUser {
   id: string;
   name: string;
   email: string;
+  profile?: SavedUserProfile;
   createdAt?: string;
 }
 
@@ -33,14 +68,8 @@ export interface AuthResponse {
   user: AuthUser;
 }
 
-export interface UserProfileConfig {
-  fullName?: string;
-  email?: string;
-  phone?: string;
-  location?: string;
-  portfolioOrResumeUrl?: string;
-  experienceSummary?: string;
-  [key: string]: string | undefined;
+export interface UserProfileConfigBase_UNUSED {
+  _unused?: never;
 }
 
 export interface VoiceInputMetadata {
@@ -68,7 +97,7 @@ export interface CandidateOption {
 export interface MissingField {
   key: string;
   label: string;
-  fieldType: "text" | "email" | "tel" | "url" | "textarea";
+  fieldType: "text" | "email" | "tel" | "url" | "textarea" | "file";
   required: boolean;
 }
 
@@ -78,6 +107,7 @@ export interface TaskPreferences {
   testAccount?: TestAccountConfig;
   testAccounts?: SiteTestAccount[];
   userProfile?: UserProfileConfig;
+  uploadedDocuments?: Record<string, SavedDocumentRef>;
   voiceInput?: VoiceInputMetadata;
   englishInstruction?: string;
   selectedOption?: CandidateOption | null;
@@ -88,6 +118,7 @@ export interface TaskPreferences {
     | TestAccountConfig
     | SiteTestAccount[]
     | UserProfileConfig
+    | Record<string, SavedDocumentRef>
     | VoiceInputMetadata
     | CandidateOption
     | null
@@ -313,6 +344,7 @@ export interface ApprovalPayload {
   headless?: boolean;
   selectedOption?: CandidateOption | null;
   providedFields?: Record<string, string> | null;
+  uploadedDocuments?: Record<string, SavedDocumentRef> | null;
 }
 
 export interface VoiceInterpretPayload {

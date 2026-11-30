@@ -1,12 +1,27 @@
 "use client";
 
-import { memo } from "react";
-import { CalendarClock, Eye, Layers, Monitor, ShieldCheck, Volume2 } from "lucide-react";
+import { memo, useState, type FormEvent } from "react";
+import {
+  CalendarClock,
+  CheckCircle2,
+  Eye,
+  Layers,
+  Loader2,
+  Monitor,
+  Save,
+  ShieldCheck,
+  UserRound,
+  Volume2,
+} from "lucide-react";
+import { updateUserProfile } from "@/lib/api";
+import type { AuthUser, SavedUserProfile } from "@/types/task";
 import type { SystemHealthState } from "./Header";
 
 interface SettingsPanelProps {
   healthState: SystemHealthState;
   isAuthenticated?: boolean;
+  currentUser?: AuthUser | null;
+  onUserUpdated?: (user: AuthUser) => void;
   autoOpenPreview: boolean;
   onToggleAutoOpenPreview: (next: boolean) => void;
   defaultHeadless: boolean;
@@ -20,6 +35,8 @@ interface SettingsPanelProps {
 export const SettingsPanel = memo(function SettingsPanel({
   healthState,
   isAuthenticated = true,
+  currentUser = null,
+  onUserUpdated,
   autoOpenPreview,
   onToggleAutoOpenPreview,
   defaultHeadless,
@@ -29,6 +46,54 @@ export const SettingsPanel = memo(function SettingsPanel({
   aiVoiceEnabled,
   onToggleAiVoice,
 }: SettingsPanelProps) {
+  const savedProfile: SavedUserProfile = currentUser?.profile ?? {};
+  const [fullName, setFullName] = useState(
+    savedProfile.fullName || currentUser?.name || ""
+  );
+  const [email, setEmail] = useState(
+    savedProfile.email || currentUser?.email || ""
+  );
+  const [phone, setPhone] = useState(savedProfile.phone || "");
+  const [age, setAge] = useState(savedProfile.age || "");
+  const [address, setAddress] = useState(
+    savedProfile.address || savedProfile.location || ""
+  );
+  const [professionalLink, setProfessionalLink] = useState(
+    savedProfile.professionalLink || savedProfile.portfolioOrResumeUrl || ""
+  );
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileMessage, setProfileMessage] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  const handleSaveProfile = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!isAuthenticated || isSavingProfile) return;
+    setIsSavingProfile(true);
+    setProfileMessage(null);
+    setProfileError(null);
+    try {
+      const res = await updateUserProfile({
+        fullName,
+        email,
+        phone,
+        age,
+        address,
+        location: address,
+        professionalLink,
+        portfolioOrResumeUrl: professionalLink,
+      });
+      onUserUpdated?.(res.user);
+      setProfileMessage(
+        "Basic details saved! WebPilot will use them automatically whenever a form needs them."
+      );
+    } catch (err) {
+      setProfileError(
+        err instanceof Error ? err.message : "Could not save your basic details."
+      );
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
   return (
     <div className="space-y-6">
       <div className="space-y-1">
@@ -162,6 +227,142 @@ export const SettingsPanel = memo(function SettingsPanel({
           </div>
         </div>
       </div>
+
+      {/* Saved Basic Details Card */}
+      <form
+        onSubmit={handleSaveProfile}
+        className="wp-surface wp-animate-enter wp-stagger-2 space-y-5 rounded-[2rem] border border-[#E6D5C1] bg-[#FDFBF8] p-6 shadow-sm"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#F3E5D4] text-[#6B3E23]">
+              <UserRound className="h-4.5 w-4.5" />
+            </span>
+            <div>
+              <p className="text-[16px] font-bold text-[#2D1A10]">
+                My Basic Details
+              </p>
+              <p className="text-[12.5px] text-[#7A5C47]">
+                Save your general info once so WebPilot can fill forms faster. Any extra details or documents (like CV/Resume) needed for a task will pop up automatically when required.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="space-y-1">
+            <label className="block text-[12px] font-semibold text-[#5B3B25]">
+              Full Name
+            </label>
+            <input
+              type="text"
+              disabled={!isAuthenticated}
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="Your full name"
+              className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FAF4EC] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-50 focus:border-[#9E6D43] focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[12px] font-semibold text-[#5B3B25]">
+              Email Address
+            </label>
+            <input
+              type="email"
+              disabled={!isAuthenticated}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FAF4EC] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-50 focus:border-[#9E6D43] focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[12px] font-semibold text-[#5B3B25]">
+              Phone Number
+            </label>
+            <input
+              type="tel"
+              disabled={!isAuthenticated}
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+91 98765 43210"
+              className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FAF4EC] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-50 focus:border-[#9E6D43] focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[12px] font-semibold text-[#5B3B25]">
+              Age
+            </label>
+            <input
+              type="text"
+              disabled={!isAuthenticated}
+              value={age}
+              onChange={(e) => setAge(e.target.value)}
+              placeholder="e.g. 21"
+              className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FAF4EC] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-50 focus:border-[#9E6D43] focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[12px] font-semibold text-[#5B3B25]">
+              Address
+            </label>
+            <input
+              type="text"
+              disabled={!isAuthenticated}
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="Street, City, State, Pincode"
+              className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FAF4EC] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-50 focus:border-[#9E6D43] focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[12px] font-semibold text-[#5B3B25]">
+              Professional Link
+            </label>
+            <input
+              type="url"
+              disabled={!isAuthenticated}
+              value={professionalLink}
+              onChange={(e) => setProfessionalLink(e.target.value)}
+              placeholder="LinkedIn, GitHub, or Portfolio URL"
+              className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FAF4EC] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-50 focus:border-[#9E6D43] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {profileMessage && (
+          <div className="flex items-center gap-2 rounded-2xl border border-[#BAD2B5] bg-[#EAF2E8] px-4 py-2.5 text-[12.5px] font-medium text-[#285A34]">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{profileMessage}</span>
+          </div>
+        )}
+
+        {profileError && (
+          <div className="rounded-2xl border border-[#E8B3AC] bg-[#FBE5E2] px-4 py-2.5 text-[12.5px] font-medium text-[#9A2F26]">
+            {profileError}
+          </div>
+        )}
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={!isAuthenticated || isSavingProfile}
+            className="wp-btn-brown inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-6 py-2.5 text-[13px] font-bold text-[#FDFBF8] shadow-sm disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+          >
+            {isSavingProfile ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Save className="h-4 w-4" />
+            )}
+            <span>{isSavingProfile ? "Saving..." : "Save Basic Details"}</span>
+          </button>
+        </div>
+      </form>
     </div>
   );
 });

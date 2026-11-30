@@ -165,12 +165,12 @@ export const CandidateOptionSchema = z.object({
 });
 
 export const MissingFieldSchema = z.object({
-  key: z.string().min(1).describe("Normalized field key such as fullName, email, phone, portfolioUrl."),
-  label: z.string().min(1).describe("Human-readable label asking for the missing detail."),
+  key: z.string().min(1).describe("Normalized field key such as fullName, email, phone, address, resume."),
+  label: z.string().min(1).describe("Human-readable label asking for the missing detail or document."),
   fieldType: z
-    .enum(["text", "email", "tel", "url", "textarea"])
-    .describe("Input control type best suited for this field."),
-  required: z.boolean().describe("Whether this field is essential to proceed with filling the form."),
+    .enum(["text", "email", "tel", "url", "textarea", "file"])
+    .describe("Input control type best suited for this field (use 'file' for document uploads like Resume PDF)."),
+  required: z.boolean().describe("Whether this field or document is essential to proceed with filling the form."),
 });
 
 export const AgentDecisionSchema = z.object({
@@ -192,6 +192,7 @@ export const AgentDecisionSchema = z.object({
       "browser_fill_form",
       "browser_press_key",
       "browser_select_option",
+      "browser_file_upload",
       "browser_wait_for",
       "browser_tabs",
       "batch_inspect_urls",
@@ -235,6 +236,10 @@ export const AgentDecisionSchema = z.object({
         .array(z.string())
         .nullable()
         .describe("Selected option values for browser_select_option."),
+      paths: z
+        .array(z.string())
+        .nullable()
+        .describe("Document placeholder paths (e.g. ['{{DOC_PATH_RESUME}}']) for browser_file_upload after opening a file chooser."),
       time: z
         .number()
         .nullable()

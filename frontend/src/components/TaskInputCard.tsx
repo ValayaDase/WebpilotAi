@@ -12,6 +12,7 @@ import {
   AlertCircle,
   ArrowUpRight,
   CheckCircle2,
+  Info,
   KeyRound,
   Languages,
   Loader2,
@@ -26,6 +27,7 @@ import {
 import { interpretVoiceInput } from "@/lib/api";
 import type {
   CreateTaskPayload,
+  SavedUserProfile,
   SiteTestAccount,
   UserProfileConfig,
   VoiceInputMetadata,
@@ -83,6 +85,8 @@ interface TaskInputCardProps {
   onSubmitTask: (payload: CreateTaskPayload) => Promise<void>;
   focusTrigger?: number;
   isAuthenticated?: boolean;
+  savedProfile?: SavedUserProfile | null;
+  onOpenProfileSettings?: () => void;
 }
 
 interface FeedbackState {
@@ -149,6 +153,8 @@ export const TaskInputCard = memo(function TaskInputCard({
   onSubmitTask,
   focusTrigger = 0,
   isAuthenticated = true,
+  savedProfile = null,
+  onOpenProfileSettings,
 }: TaskInputCardProps) {
   const [instruction, setInstruction] = useState("");
   const [maxResults, setMaxResults] = useState<number>(10);
@@ -160,9 +166,9 @@ export const TaskInputCard = memo(function TaskInputCard({
   const [profileFullName, setProfileFullName] = useState("");
   const [profileEmail, setProfileEmail] = useState("");
   const [profilePhone, setProfilePhone] = useState("");
+  const [profileAge, setProfileAge] = useState("");
   const [profileLocation, setProfileLocation] = useState("");
   const [profileResumeUrl, setProfileResumeUrl] = useState("");
-  const [profileSummary, setProfileSummary] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
@@ -527,12 +533,15 @@ export const TaskInputCard = memo(function TaskInputCard({
       if (profileFullName.trim()) userProfile.fullName = profileFullName.trim();
       if (profileEmail.trim()) userProfile.email = profileEmail.trim();
       if (profilePhone.trim()) userProfile.phone = profilePhone.trim();
-      if (profileLocation.trim())
+      if (profileAge.trim()) userProfile.age = profileAge.trim();
+      if (profileLocation.trim()) {
         userProfile.location = profileLocation.trim();
-      if (profileResumeUrl.trim())
+        userProfile.address = profileLocation.trim();
+      }
+      if (profileResumeUrl.trim()) {
+        userProfile.professionalLink = profileResumeUrl.trim();
         userProfile.portfolioOrResumeUrl = profileResumeUrl.trim();
-      if (profileSummary.trim())
-        userProfile.experienceSummary = profileSummary.trim();
+      }
 
       await onSubmitTask({
         instruction: trimmed,
@@ -583,6 +592,25 @@ export const TaskInputCard = memo(function TaskInputCard({
 
   const isListening = voiceStatus === "listening";
   const isInterpreting = voiceStatus === "interpreting";
+
+  const hasSavedBasicDetails = Boolean(
+    savedProfile?.fullName?.trim() &&
+      (savedProfile?.phone?.trim() ||
+        savedProfile?.address?.trim() ||
+        savedProfile?.location?.trim())
+  );
+  const hasInlineBasicDetails = Boolean(
+    profileFullName.trim() && (profilePhone.trim() || profileLocation.trim())
+  );
+  const looksLikeFormOrJobPrompt =
+    /\b(apply|application|form|internship|job|register|book|signup|sign\s*up|resume|cv|fill|checkout|order|enroll)\b/i.test(
+      instruction
+    );
+  const showMissingProfileTip =
+    isAuthenticated &&
+    !hasSavedBasicDetails &&
+    !hasInlineBasicDetails &&
+    (looksLikeFormOrJobPrompt || instruction.trim().length > 0);
 
   return (
     <section
@@ -749,6 +777,48 @@ export const TaskInputCard = memo(function TaskInputCard({
           </div>
         </div>
 
+        {/* Smart Notification when user enters a form/job prompt without saved basic details */}
+        {showMissingProfileTip && (
+          <div className="flex flex-col gap-2.5 rounded-3xl border border-[#DFB989] bg-[#FBEBD6] px-4 py-3 text-[12.5px] text-[#7A4414] sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#8E4A14]" />
+              <span>
+                <strong>Tip:</strong> Filling your basic details (name, email, phone, address, age, professional link) may help WebPilot fill forms faster without stopping to ask.
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onOpenProfileSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenProfileSettings}
+                  className="rounded-full bg-[#6B3E23] px-3 py-1 text-[11.5px] font-semibold text-[#FDFBF8] hover:bg-[#58321C] cursor-pointer"
+                >
+                  Save in My Profile
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowUserProfile(true)}
+                className="rounded-full border border-[#C99B6B] bg-[#FDFBF8] px-3 py-1 text-[11.5px] font-semibold text-[#4A2B18] hover:bg-[#F5E7D6] cursor-pointer"
+              >
+                Fill Here
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isAuthenticated && hasSavedBasicDetails && (
+          <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#285A34]">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#BAD2B5] bg-[#EAF2E8] px-3 py-1 font-semibold">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Saved basic details ready ({savedProfile?.fullName})
+              {savedProfile?.resumeDocument?.originalName
+                ? ` · Resume: ${savedProfile.resumeDocument.originalName}`
+                : ""}
+            </span>
+          </div>
+        )}
+
         {/* Optional Details & Test Account Toggles */}
         <div className="flex flex-wrap items-center gap-2.5">
           <button
@@ -824,26 +894,26 @@ export const TaskInputCard = memo(function TaskInputCard({
               />
               <input
                 type="text"
+                value={profileAge}
+                onChange={(e) => setProfileAge(e.target.value)}
+                placeholder="Age"
+                className="rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
+              />
+              <input
+                type="text"
                 value={profileLocation}
                 onChange={(e) => setProfileLocation(e.target.value)}
-                placeholder="City / Location"
+                placeholder="Address / City"
                 className="rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
               />
               <input
                 type="url"
                 value={profileResumeUrl}
                 onChange={(e) => setProfileResumeUrl(e.target.value)}
-                placeholder="Portfolio or resume link"
-                className="rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none sm:col-span-2"
+                placeholder="Professional link (LinkedIn / Portfolio / Website)"
+                className="rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
               />
             </div>
-            <textarea
-              rows={2}
-              value={profileSummary}
-              onChange={(e) => setProfileSummary(e.target.value)}
-              placeholder="Short note about your background, skills, or order preferences..."
-              className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
-            />
           </div>
         )}
 

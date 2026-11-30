@@ -32,6 +32,8 @@ import {
   validatePreviewToken,
 } from "../services/browserPreviewService.js";
 import { interpretVoiceInput } from "../services/voiceService.js";
+import { getRawUserProfile } from "../services/authService.js";
+import { findUserDocumentPath } from "../services/documentService.js";
 
 // In-memory store used when MongoDB is not configured or connected.
 const inMemoryTasks = [];
@@ -100,6 +102,75 @@ export async function createTask(req, res, next) {
       });
     }
 
+    const rawSavedProfile = await getRawUserProfile(req.user.id);
+    const savedProfileFields = {};
+    for (const k of [
+      "fullName",
+      "email",
+      "phone",
+      "address",
+      "location",
+      "age",
+      "professionalLink",
+      "portfolioOrResumeUrl",
+      "experienceSummary",
+    ]) {
+      const val = rawSavedProfile?.[k];
+      if (typeof val === "string" && val.trim().length > 0) {
+        savedProfileFields[k] = val.trim();
+      }
+    }
+
+    const requestProfile =
+      normalizedPreferences.userProfile &&
+      typeof normalizedPreferences.userProfile === "object" &&
+      !Array.isArray(normalizedPreferences.userProfile)
+        ? normalizedPreferences.userProfile
+        : {};
+
+    const mergedUserProfile = {
+      ...savedProfileFields,
+      ...requestProfile,
+    };
+
+    const resolvedDocs = {};
+    if (rawSavedProfile?.resumeDocument?.docId && rawSavedProfile?.resumeDocument?.filePath) {
+      resolvedDocs.resume = {
+        docId: rawSavedProfile.resumeDocument.docId,
+        originalName: rawSavedProfile.resumeDocument.originalName,
+        filePath: rawSavedProfile.resumeDocument.filePath,
+        uploadedAt: rawSavedProfile.resumeDocument.uploadedAt,
+      };
+    }
+
+    if (
+      normalizedPreferences.uploadedDocuments &&
+      typeof normalizedPreferences.uploadedDocuments === "object"
+    ) {
+      for (const [docKey, docRef] of Object.entries(
+        normalizedPreferences.uploadedDocuments
+      )) {
+        const docId =
+          typeof docRef === "string" ? docRef : docRef?.docId;
+        if (docId) {
+          const verifiedDoc = await findUserDocumentPath(req.user.id, docId);
+          if (verifiedDoc) {
+            resolvedDocs[docKey] = verifiedDoc;
+          }
+        }
+      }
+    }
+
+    const finalPreferences = {
+      ...normalizedPreferences,
+      ...(Object.keys(mergedUserProfile).length > 0
+        ? { userProfile: mergedUserProfile }
+        : {}),
+      ...(Object.keys(resolvedDocs).length > 0
+        ? { uploadedDocuments: resolvedDocs }
+        : {}),
+    };
+
     const taskId = `task_${crypto.randomUUID()}`;
     const trimmedInstruction = instruction.trim();
 
@@ -109,7 +180,7 @@ export async function createTask(req, res, next) {
         userId: req.user.id,
         instruction: trimmedInstruction,
         status: "pending",
-        preferences: normalizedPreferences,
+        preferences: finalPreferences,
       });
 
       return res.status(201).json({
@@ -124,7 +195,7 @@ export async function createTask(req, res, next) {
       userId: req.user.id,
       instruction: trimmedInstruction,
       status: "pending",
-      preferences: normalizedPreferences,
+      preferences: finalPreferences,
       createdAt: new Date().toISOString(),
     };
 
@@ -843,6 +914,7 @@ export async function resolveTaskApprovalById(req, res, next) {
       async: runAsync = false,
       selectedOption = null,
       providedFields = null,
+      uploadedDocuments = null,
     } = req.body ?? {};
 
     if (typeof approved !== "boolean") {
@@ -860,6 +932,26 @@ export async function resolveTaskApprovalById(req, res, next) {
       providedFields && typeof providedFields === "object" && !Array.isArray(providedFields)
         ? providedFields
         : null;
+
+    const resolvedUploadedDocs = {};
+    if (
+      uploadedDocuments &&
+      typeof uploadedDocuments === "object" &&
+      !Array.isArray(uploadedDocuments)
+    ) {
+      for (const [docKey, docRef] of Object.entries(uploadedDocuments)) {
+        const docId =
+          typeof docRef === "string" ? docRef : docRef?.docId;
+        if (docId) {
+          const verifiedDoc = await findUserDocumentPath(req.user.id, docId);
+          if (verifiedDoc) {
+            resolvedUploadedDocs[docKey] = verifiedDoc;
+          }
+        }
+      }
+    }
+    const cleanUploadedDocuments =
+      Object.keys(resolvedUploadedDocs).length > 0 ? resolvedUploadedDocs : null;
 
     const { id } = req.params;
 
@@ -898,6 +990,7 @@ export async function resolveTaskApprovalById(req, res, next) {
               comment: typeof comment === "string" ? comment : "",
               selectedOption: cleanSelectedOption,
               providedFields: cleanProvidedFields,
+              uploadedDocuments: cleanUploadedDocuments,
             },
             persistUpdate,
             { headless: Boolean(headless) }
@@ -930,6 +1023,7 @@ export async function resolveTaskApprovalById(req, res, next) {
             comment: typeof comment === "string" ? comment : "",
             selectedOption: cleanSelectedOption,
             providedFields: cleanProvidedFields,
+            uploadedDocuments: cleanUploadedDocuments,
           },
           persistUpdate,
           { headless: Boolean(headless) }

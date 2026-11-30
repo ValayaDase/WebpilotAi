@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { BellRing, X } from "lucide-react";
 import {
   checkBackendHealth,
   clearStoredAuthToken,
@@ -35,6 +36,7 @@ import type {
   CreateSchedulePayload,
   CreateTaskPayload,
   NotificationType,
+  SavedDocumentRef,
   ScheduledJob,
   Task,
   TaskStatus,
@@ -50,9 +52,11 @@ import { SettingsPanel } from "./SettingsPanel";
 import { NAV_ITEMS, Sidebar, type NavItemId } from "./Sidebar";
 import { TaskDetailsView, type TaskDetailsTabId } from "./TaskDetailsView";
 import { TaskInputCard } from "./TaskInputCard";
+import { TaskApprovalBanner } from "./TaskResultBlocks";
 import {
   ACTIVE_TASK_STATUSES,
   APPROVAL_TASK_STATUSES,
+  getTaskShortTitle,
 } from "./taskUiHelpers";
 import { speakText, stopSpeaking } from "@/lib/voiceNarration";
 
@@ -190,6 +194,9 @@ export function DashboardShell() {
     taskId: string;
     initialTab: TaskDetailsTabId;
   } | null>(null);
+  const [dismissedApprovalPopupKeys, setDismissedApprovalPopupKeys] = useState<
+    string[]
+  >([]);
 
   const autoOpenPreview = useSyncExternalStore(
     subscribeLocalPref,
@@ -666,52 +673,78 @@ export function DashboardShell() {
   }, [currentUser, anyBackgroundRunning, processTaskList]);
 
   //ai speaking feature
-    useEffect(() => {
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!aiVoiceEnabled || !activeTask) {
       if (!aiVoiceEnabled) stopSpeaking();
       return;
     }
 
-    // 1) Har naya step / log bolega
-    const latestLog = activeTask.logs?.[activeTask.logs.length - 1];
-    const stepText =
-      latestLog?.message || activeTask.progress?.currentStepLabel || "";
-    if (stepText) {
-      const stepKey = `${activeTask.id}:step:${stepText}`;
-      if (!spokenEventsRef.current.has(stepKey)) {
-        spokenEventsRef.current.add(stepKey);
-        speakText(stepText);
-      }
-    }
-
-    // 2) Approval ke liye ruke toh batayega
+    // 1) Approval / Missing Details par ruke toh priority se batayega
     if (
       APPROVAL_TASK_STATUSES.has(activeTask.status) &&
       activeTask.pendingApproval?.reason
     ) {
-      const approvalKey = `${activeTask.id}:approval:${activeTask.pendingApproval.requestedAt}`;
+      const approvalKey = `${activeTask.id}:approval:${activeTask.pendingApproval.requestedAt ?? ""}`;
       if (!spokenEventsRef.current.has(approvalKey)) {
         spokenEventsRef.current.add(approvalKey);
-        speakText(`Approval needed. ${activeTask.pendingApproval.reason}`);
+        speakText(`Approval needed. ${activeTask.pendingApproval.reason}`, {
+          interrupt: true,
+          maxChars: 180,
+        });
       }
+      return;
     }
 
-    // 3) Final result / error bolega
+    // 2) Final short summary / error bolega (sirf ek baar per task finish)
     if (activeTask.status === "completed") {
       const summary =
         activeTask.result?.extractedData?.summary ||
         activeTask.result?.summary ||
         "Task completed.";
-      const doneKey = `${activeTask.id}:completed:${activeTask.updatedAt ?? ""}`;
+      const doneKey = `${activeTask.id}:completed`;
       if (!spokenEventsRef.current.has(doneKey)) {
         spokenEventsRef.current.add(doneKey);
-        speakText(`Task finished. ${summary}`);
+        speakText(`Task finished. ${summary}`, {
+          interrupt: true,
+          maxChars: 240,
+        });
       }
-    } else if (activeTask.status === "failed" && activeTask.error) {
-      const errKey = `${activeTask.id}:failed:${activeTask.error}`;
+      return;
+    }
+
+    if (activeTask.status === "failed" && activeTask.error) {
+      const errKey = `${activeTask.id}:failed`;
       if (!spokenEventsRef.current.has(errKey)) {
         spokenEventsRef.current.add(errKey);
-        speakText(`Task could not finish. ${activeTask.error}`);
+        speakText(`Task could not finish. ${activeTask.error}`, {
+          interrupt: true,
+          maxChars: 180,
+        });
+      }
+      return;
+    }
+
+    // 3) Sirf active running/planning steps par clean step label bolega
+    if (
+      activeTask.status === "running" ||
+      activeTask.status === "planning"
+    ) {
+      const stepText =
+        activeTask.progress?.currentStepLabel ||
+        activeTask.logs?.[activeTask.logs.length - 1]?.message ||
+        "";
+      if (stepText) {
+        const stepKey = `${activeTask.id}:step:${stepText}`;
+        if (!spokenEventsRef.current.has(stepKey)) {
+          spokenEventsRef.current.add(stepKey);
+          speakText(stepText, { interrupt: true, maxChars: 140 });
+        }
       }
     }
   }, [aiVoiceEnabled, activeTask]);
@@ -840,6 +873,7 @@ export function DashboardShell() {
         comment?: string;
         selectedOption?: CandidateOption | null;
         providedFields?: Record<string, string> | null;
+        uploadedDocuments?: Record<string, SavedDocumentRef> | null;
       }
     ) => {
       lastMutationAtRef.current = Date.now();
@@ -868,6 +902,9 @@ export function DashboardShell() {
             : {}),
           ...(options?.providedFields
             ? { providedFields: options.providedFields }
+            : {}),
+          ...(options?.uploadedDocuments
+            ? { uploadedDocuments: options.uploadedDocuments }
             : {}),
         });
         lastMutationAtRef.current = Date.now();
@@ -1118,6 +1155,27 @@ export function DashboardShell() {
     setFocusTaskInputCount((count) => count + 1);
   }, [isAuthenticated]);
 
+  const activeApprovalPopupTask = useMemo(() => {
+    if (!isAuthenticated || detailsModal) return null;
+    const candidate = pendingApprovalTasks[0];
+    if (!candidate?.pendingApproval) return null;
+    const key = `${candidate.id}:${candidate.pendingApproval.requestedAt ?? ""}`;
+    if (dismissedApprovalPopupKeys.includes(key)) return null;
+    return candidate;
+  }, [
+    isAuthenticated,
+    detailsModal,
+    pendingApprovalTasks,
+    dismissedApprovalPopupKeys,
+  ]);
+
+  const activeApprovalPopupTitle =
+    activeApprovalPopupTask?.pendingApproval?.approvalKind === "provide_details"
+      ? "Agent Needs Information or Documents"
+      : activeApprovalPopupTask?.pendingApproval?.approvalKind === "select_option"
+        ? "Choose an Option to Continue"
+        : "Approval Needed Before Final Action";
+
   const modalTask = useMemo(
     () =>
       detailsModal
@@ -1200,6 +1258,8 @@ export function DashboardShell() {
             <div className="space-y-6">
               <TaskInputCard
                 isAuthenticated={isAuthenticated}
+                savedProfile={currentUser?.profile ?? null}
+                onOpenProfileSettings={() => setActiveNav("settings")}
                 focusTrigger={focusTaskInputCount}
                 onSubmitTask={handleTaskSubmitAndRun}
               />
@@ -1292,6 +1352,8 @@ export function DashboardShell() {
             <SettingsPanel
               healthState={healthState}
               isAuthenticated={isAuthenticated}
+              currentUser={currentUser}
+              onUserUpdated={setCurrentUser}
               autoOpenPreview={autoOpenPreview}
               onToggleAutoOpenPreview={handleToggleAutoOpenPreview}
               defaultHeadless={defaultHeadless}
@@ -1310,6 +1372,56 @@ export function DashboardShell() {
         onClose={() => setIsAuthModalOpen(false)}
         onAuthSuccess={(user) => void handleAuthSuccess(user)}
       />
+
+      {/* Automatic Centered Popup Modal for Missing Details, Document Uploads & Approvals */}
+      {activeApprovalPopupTask && activeApprovalPopupTask.pendingApproval && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Action or details required"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#2D1A10]/65 p-3 sm:p-5"
+        >
+          <div className="wp-surface wp-animate-enter flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-[2rem] border border-[#D8BE9F] bg-[#FDFBF8] text-[#2D1A10] shadow-2xl">
+            <div className="flex items-start justify-between gap-3 bg-gradient-to-r from-[#4A2B18] via-[#6B3E23] to-[#834F2D] px-6 py-4 text-[#FDFBF8]">
+              <div className="flex items-start gap-3 min-w-0">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#FDFBF8]/20 text-[#FFEBD4]">
+                  <BellRing className="h-5 w-5 wp-animate-bell" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[16px] font-bold tracking-tight text-[#FDFBF8]">
+                    {activeApprovalPopupTitle}
+                  </p>
+                  <p className="mt-0.5 truncate text-[12.5px] text-[#F3DFCA]">
+                    {getTaskShortTitle(activeApprovalPopupTask)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const key = `${activeApprovalPopupTask.id}:${activeApprovalPopupTask.pendingApproval?.requestedAt ?? ""}`;
+                  setDismissedApprovalPopupKeys((prev) =>
+                    prev.includes(key) ? prev : [...prev, key]
+                  );
+                }}
+                aria-label="Handle later"
+                title="Minimize for now"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#3A2215] text-[#FAF4EC] hover:bg-[#52301D] transition-colors cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5">
+              <TaskApprovalBanner
+                task={activeApprovalPopupTask}
+                isBusy={busyControlTaskId === activeApprovalPopupTask.id}
+                onResolveApproval={handleResolveApproval}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {modalTask && (
         <TaskDetailsView

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useState, type ChangeEvent } from "react";
 import {
   AlertTriangle,
   Award,
@@ -13,9 +13,11 @@ import {
   Search,
   ShieldAlert,
   Sparkles,
+  Upload,
   X,
 } from "lucide-react";
-import type { CandidateOption, Task } from "@/types/task";
+import { uploadUserDocument } from "@/lib/api";
+import type { CandidateOption, SavedDocumentRef, Task } from "@/types/task";
 import {
   APPROVAL_TASK_STATUSES,
   VERIFICATION_BADGE_STYLES,
@@ -26,6 +28,7 @@ export interface ApprovalResolveExtras {
   comment?: string;
   selectedOption?: CandidateOption | null;
   providedFields?: Record<string, string> | null;
+  uploadedDocuments?: Record<string, SavedDocumentRef> | null;
 }
 
 interface TaskApprovalBannerProps {
@@ -49,6 +52,12 @@ export const TaskApprovalBanner = memo(function TaskApprovalBanner({
   const [providedFields, setProvidedFields] = useState<Record<string, string>>(
     {}
   );
+  const [uploadedDocs, setUploadedDocs] = useState<
+    Record<string, SavedDocumentRef>
+  >({});
+  const [uploadingFieldKey, setUploadingFieldKey] = useState<string | null>(
+    null
+  );
   const [localError, setLocalError] = useState<string | null>(null);
   const [submittingDecision, setSubmittingDecision] = useState<
     "approve" | "reject" | null
@@ -66,6 +75,10 @@ export const TaskApprovalBanner = memo(function TaskApprovalBanner({
     string,
     string | undefined
   >;
+  const existingTaskDocs = (task.preferences?.uploadedDocuments ?? {}) as Record<
+    string,
+    SavedDocumentRef | undefined
+  >;
 
   const approveButtonLabel =
     pa.approvalKind === "select_option"
@@ -74,12 +87,64 @@ export const TaskApprovalBanner = memo(function TaskApprovalBanner({
         ? "Save Details & Continue"
         : "Yes, Go Ahead";
 
+  const handleFieldFileUpload = async (
+    fieldKey: string,
+    event: ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setUploadingFieldKey(fieldKey);
+    setLocalError(null);
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () =>
+          resolve(typeof reader.result === "string" ? reader.result : "");
+        reader.onerror = () => reject(new Error("Could not read file."));
+        reader.readAsDataURL(file);
+      });
+      const res = await uploadUserDocument({
+        fileName: file.name,
+        mimeType: file.type || "application/pdf",
+        dataBase64,
+        saveToProfile: /resume|cv/i.test(fieldKey),
+      });
+      setUploadedDocs((prev) => ({
+        ...prev,
+        [fieldKey]: res.document,
+      }));
+      setProvidedFields((prev) => ({
+        ...prev,
+        [fieldKey]: res.document.originalName,
+      }));
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : "Could not upload document."
+      );
+    } finally {
+      setUploadingFieldKey(null);
+      event.target.value = "";
+    }
+  };
+
   const handleApprove = async () => {
-    if (isBusy || submittingDecision) return;
+    if (isBusy || submittingDecision || uploadingFieldKey) return;
     setLocalError(null);
 
     const mergedFields: Record<string, string> = {};
+    const mergedDocs: Record<string, SavedDocumentRef> = {};
     for (const mf of missingFields) {
+      if (mf.fieldType === "file") {
+        const doc = uploadedDocs[mf.key] ?? existingTaskDocs[mf.key];
+        if (mf.required && !doc) {
+          setLocalError(`Please upload required document: ${mf.label}`);
+          return;
+        }
+        if (doc) {
+          mergedDocs[mf.key] = doc;
+        }
+        continue;
+      }
       const val = (
         providedFields[mf.key] ??
         profileDefaults[mf.key] ??
@@ -111,6 +176,9 @@ export const TaskApprovalBanner = memo(function TaskApprovalBanner({
           : {}),
         ...(Object.keys(mergedFields).length > 0
           ? { providedFields: mergedFields }
+          : {}),
+        ...(Object.keys(mergedDocs).length > 0
+          ? { uploadedDocuments: mergedDocs }
           : {}),
       });
     } catch (err) {
@@ -232,7 +300,7 @@ export const TaskApprovalBanner = memo(function TaskApprovalBanner({
           {missingFields.length > 0 && (
             <div className="grid grid-cols-1 gap-3 rounded-2xl border border-[#DFBE9B] bg-[#FDFBF8] p-3.5 sm:grid-cols-2">
               <p className="text-[12px] font-bold text-[#4A2B18] sm:col-span-2">
-                Please enter these details so we don&apos;t guess:
+                Please provide these missing details &amp; documents at once:
               </p>
               {missingFields.map((mf) => {
                 const currentVal =
@@ -242,12 +310,17 @@ export const TaskApprovalBanner = memo(function TaskApprovalBanner({
                     ...prev,
                     [mf.key]: value,
                   }));
+                const attachedDoc =
+                  uploadedDocs[mf.key] ?? existingTaskDocs[mf.key];
+                const isUploadingThis = uploadingFieldKey === mf.key;
 
                 return (
                   <label
                     key={mf.key}
                     className={`space-y-1 text-[12px] ${
-                      mf.fieldType === "textarea" ? "sm:col-span-2" : ""
+                      mf.fieldType === "textarea" || mf.fieldType === "file"
+                        ? "sm:col-span-2"
+                        : ""
                     }`}
                   >
                     <span className="font-semibold text-[#4A2B18]">
@@ -256,7 +329,38 @@ export const TaskApprovalBanner = memo(function TaskApprovalBanner({
                         <span className="ml-0.5 text-[#B43C2E]">*</span>
                       )}
                     </span>
-                    {mf.fieldType === "textarea" ? (
+                    {mf.fieldType === "file" ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#DFCBB3] bg-[#FAF4EC] px-3.5 py-2.5">
+                        <span className="text-[12px] text-[#5B3B25]">
+                          {attachedDoc
+                            ? `Attached: ${attachedDoc.originalName}`
+                            : "No file uploaded yet (PDF, DOC, DOCX, PNG, JPG)"}
+                        </span>
+                        <span className="wp-btn-cream inline-flex items-center gap-1.5 rounded-full border border-[#DFC9AF] bg-[#FDFBF8] px-3.5 py-1.5 text-[11.5px] font-semibold text-[#4A2B18] cursor-pointer">
+                          {isUploadingThis ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="h-3.5 w-3.5 text-[#7A4B2A]" />
+                          )}
+                          <span>
+                            {isUploadingThis
+                              ? "Uploading..."
+                              : attachedDoc
+                                ? "Change File"
+                                : "Choose File"}
+                          </span>
+                          <input
+                            type="file"
+                            accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg"
+                            disabled={isUploadingThis}
+                            onChange={(e) =>
+                              void handleFieldFileUpload(mf.key, e)
+                            }
+                            className="hidden"
+                          />
+                        </span>
+                      </div>
+                    ) : mf.fieldType === "textarea" ? (
                       <textarea
                         rows={2}
                         value={currentVal}
