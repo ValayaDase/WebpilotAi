@@ -1,44 +1,25 @@
 "use client";
 
-import { memo } from "react";
+import React from "react";
 import {
-  Activity,
-  CalendarClock,
-  Compass,
   LayoutDashboard,
-  ListChecks,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PlusCircle,
+  Globe,
+  CalendarClock,
+  History,
   Settings,
   X,
-  type LucideIcon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ShieldCheck,
 } from "lucide-react";
-import { GlassButton } from "@/components/glassyui/glass-button";
-import { GlassPanel } from "@/components/glassyui/glass-panel";
+import { WebPilotLogo } from "./WebPilotLogo";
 
 export type NavItemId =
-  | "overview"
-  | "new-task"
-  | "my-tasks"
+  | "dashboard"
+  | "tasks"
   | "scheduled-tasks"
   | "activity-history"
   | "settings";
-
-export interface NavItem {
-  id: NavItemId;
-  label: string;
-  icon: LucideIcon;
-}
-
-export const NAV_ITEMS: NavItem[] = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "new-task", label: "New Task", icon: PlusCircle },
-  { id: "my-tasks", label: "My Tasks", icon: ListChecks },
-  { id: "scheduled-tasks", label: "Scheduled Tasks", icon: CalendarClock },
-  { id: "activity-history", label: "Activity & History", icon: Activity },
-  { id: "settings", label: "Settings", icon: Settings },
-];
 
 interface SidebarProps {
   activeNav: NavItemId;
@@ -51,7 +32,45 @@ interface SidebarProps {
   pendingApprovalCount?: number;
 }
 
-export const Sidebar = memo(function Sidebar({
+export const NAV_ITEMS: Array<{
+  id: NavItemId;
+  label: string;
+  sublabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  {
+    id: "dashboard",
+    label: "Dashboard",
+    sublabel: "Stats & overview",
+    icon: LayoutDashboard,
+  },
+  {
+    id: "tasks",
+    label: "Tasks",
+    sublabel: "Run & live browser",
+    icon: Globe,
+  },
+  {
+    id: "scheduled-tasks",
+    label: "Weekly Jobs",
+    sublabel: "Auto-run routines",
+    icon: CalendarClock,
+  },
+  {
+    id: "activity-history",
+    label: "History",
+    sublabel: "Past activity logs",
+    icon: History,
+  },
+  {
+    id: "settings",
+    label: "Settings",
+    sublabel: "Your preferences",
+    icon: Settings,
+  },
+];
+
+export function Sidebar({
   activeNav,
   onSelectNav,
   isMobileOpen,
@@ -61,154 +80,187 @@ export const Sidebar = memo(function Sidebar({
   activeCount = 0,
   pendingApprovalCount = 0,
 }: SidebarProps) {
-  const handleSelect = (id: NavItemId) => {
-    onSelectNav(id);
-    onCloseMobile();
-  };
-
-  return (
-    <>
-      {isMobileOpen && (
+  const sidebarContent = (
+    <div className="wp-sidebar-brown flex h-full flex-col justify-between bg-gradient-to-b from-[#2D1A10] via-[#3E2416] to-[#4F2F1D] px-3.5 py-5 text-[#FAF4EC] shadow-xl select-none rounded-r-3xl lg:rounded-3xl">
+      <div>
+        {/* Brand Row */}
         <div
-          className="fixed inset-0 z-30 bg-[#1B0C08]/55 backdrop-blur-[2px] lg:hidden"
-          onClick={onCloseMobile}
-          aria-hidden="true"
-        />
-      )}
-
-      <aside
-        className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-white/15 bg-[#150A07]/68 shadow-[6px_0_32px_-10px_rgba(0,0,0,0.6)] backdrop-blur-lg transition-all duration-200 ${
-          isMobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-        } ${isCollapsed ? "lg:w-20" : "lg:w-64"} w-64`}
-        aria-label="Primary navigation"
-      >
-        {/* Brand Header */}
-        <div className="flex h-16 items-center justify-between border-b border-white/15 px-4">
-          <div className="flex items-center gap-3 overflow-hidden">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#493629] text-[#FAF8F5] shadow-sm ring-1 ring-white/25">
-              <Compass className="h-5 w-5" />
-            </div>
+          className={`flex items-center ${
+            isCollapsed ? "justify-center" : "justify-between px-1.5"
+          } pb-5 border-b border-[#6C432A]/60`}
+        >
+          <div className="flex items-center gap-3">
+            <WebPilotLogo size={44} variant="darkBadge" />
             {!isCollapsed && (
               <div className="min-w-0">
-                <p className="truncate text-sm font-semibold tracking-tight text-[#FAF8F5]">
-                  WebPilot AI
+                <p className="text-[16px] font-bold tracking-tight text-[#FDFBF8]">
+                  WebPilot
                 </p>
-                <p className="truncate text-[11px] font-medium text-[#EAD7C5]">
-                  Autonomous Agent
+                <p className="text-[11px] font-medium text-[#DEC2A4]">
+                  Smart Browser Helper
                 </p>
               </div>
             )}
           </div>
 
-          <GlassButton
-            type="button"
-            size="sm"
-            variant="ghost"
-            lens={false}
-            onClick={onCloseMobile}
-            className="h-8 w-8 rounded-lg border border-white/20 bg-white/10 p-0 !text-[#FAF8F5] hover:bg-white/20 lg:hidden"
-            aria-label="Close navigation menu"
-          >
-            <X className="h-4 w-4" />
-          </GlassButton>
-
-          <GlassButton
-            type="button"
-            size="sm"
-            variant="ghost"
-            lens={false}
-            onClick={onToggleCollapse}
-            className="hidden h-8 w-8 rounded-lg border border-white/20 bg-white/10 p-0 !text-[#FAF8F5] hover:bg-white/20 lg:inline-flex"
-            aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            {isCollapsed ? (
-              <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
-            )}
-          </GlassButton>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title={isCollapsed ? "Expand menu" : "Collapse menu"}
+              className="hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-full text-[#DEC2A4] hover:bg-[#5E3923] hover:text-[#FDFBF8] transition-colors cursor-pointer"
+            >
+              {isCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Close menu"
+              className="inline-flex lg:hidden h-8 w-8 items-center justify-center rounded-full text-[#DEC2A4] hover:bg-[#5E3923] hover:text-[#FDFBF8] transition-colors cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 space-y-1.5 overflow-y-auto p-3">
+        <nav aria-label="Main navigation" className="mt-5 space-y-2">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeNav === item.id;
-            const badge =
-              item.id === "overview" && activeCount > 0
-                ? activeCount
-                : item.id === "my-tasks" && pendingApprovalCount > 0
-                ? pendingApprovalCount
-                : 0;
+            const showTaskCount = item.id === "tasks" && activeCount > 0;
+            const showApprovalDot =
+              item.id === "tasks" && pendingApprovalCount > 0;
 
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => handleSelect(item.id)}
                 title={isCollapsed ? item.label : undefined}
-                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
-                  isCollapsed ? "lg:justify-center lg:px-2" : ""
-                } ${
+                onClick={() => {
+                  onSelectNav(item.id);
+                  onCloseMobile();
+                }}
+                className={`group relative flex w-full items-center ${
+                  isCollapsed
+                    ? "justify-center px-2 py-3"
+                    : "justify-between px-3.5 py-3"
+                } rounded-2xl text-left transition-all duration-200 cursor-pointer ${
                   isActive
-                    ? "border border-amber-400/50 bg-white/[0.16] font-semibold text-[#FAF5F0] shadow-[inset_0_1px_0_rgba(255,255,255,0.34),0_8px_20px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md"
-                    : "border border-transparent text-[#EFE0D2] hover:border-white/18 hover:bg-white/[0.09] hover:text-white"
+                    ? "bg-gradient-to-r from-[#C88E5B] to-[#A66E3E] text-[#FDFBF8] shadow-md shadow-[#1D0F07]/40"
+                    : "text-[#EAD4BE] hover:bg-[#573420] hover:text-[#FDFBF8]"
                 }`}
               >
-                <span className="flex min-w-0 items-center gap-3">
-                  <Icon
-                    className={`h-4 w-4 shrink-0 ${
-                      isActive ? "text-amber-300" : "text-[#DECAB7]"
-                    }`}
-                  />
-                  {!isCollapsed && (
-                    <span className="truncate">{item.label}</span>
-                  )}
-                </span>
-                {!isCollapsed && badge > 0 && (
+                <div className="flex items-center gap-3 min-w-0">
                   <span
-                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                      item.id === "my-tasks"
-                        ? "border-orange-400/50 bg-orange-500/25 text-orange-100"
-                        : "border-amber-400/45 bg-amber-500/20 text-amber-100"
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105 ${
+                      isActive
+                        ? "bg-[#FDFBF8]/20 text-[#FDFBF8]"
+                        : "bg-[#432717] text-[#DFBE9D] group-hover:bg-[#6A4129]"
                     }`}
                   >
-                    {badge}
+                    <Icon className="h-4 w-4" />
                   </span>
+                  {!isCollapsed && (
+                    <div className="min-w-0">
+                      <p className="text-[13.5px] font-semibold truncate">
+                        {item.label}
+                      </p>
+                      <p
+                        className={`text-[11px] truncate ${
+                          isActive ? "text-[#FFF1E0]" : "text-[#C9A888]"
+                        }`}
+                      >
+                        {item.sublabel}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {!isCollapsed && (showApprovalDot || showTaskCount) && (
+                  <span
+                    className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                      showApprovalDot
+                        ? "bg-[#FBE2C6] text-[#6B3113]"
+                        : "bg-[#432717] text-[#F5E4D0]"
+                    }`}
+                  >
+                    {showApprovalDot ? `${pendingApprovalCount} ask` : activeCount}
+                  </span>
+                )}
+
+                {isCollapsed && (showApprovalDot || showTaskCount) && (
+                  <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-[#F2B880] ring-2 ring-[#2D1A10]" />
                 )}
               </button>
             );
           })}
         </nav>
+      </div>
 
-        {/* Footer Info */}
-        <div className="border-t border-white/15 p-3">
-          <GlassPanel
-            variant="card"
-            preset="subtle"
-            lens={false}
-            className={`rounded-xl border border-white/20 bg-white/12 px-3 py-2.5 text-xs text-[#FAF8F5] backdrop-blur-md ${
-              isCollapsed ? "lg:px-2 lg:text-center" : ""
-            }`}
+      {/* Bottom Safe-Mode Card */}
+      <div className="mt-6">
+        {isCollapsed ? (
+          <div
+            title="Safe Mode On: asks before submitting forms or paying"
+            className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[#432717] text-[#E6C5A2] border border-[#6C432A]/60"
           >
-            {isCollapsed ? (
-              <span className="font-mono text-[11px] font-semibold text-[#FAF8F5]">
-                v2.0
+            <ShieldCheck className="h-5 w-5" />
+          </div>
+        ) : (
+          <div className="rounded-2xl bg-gradient-to-br from-[#472918] to-[#371F12] border border-[#6C432A]/70 p-3.5">
+            <div className="flex items-start gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#6B3E23] text-[#FBE6CF]">
+                <ShieldCheck className="h-4 w-4" />
               </span>
-            ) : (
-              <>
-                <p className="font-semibold text-[#FAF8F5]">
-                  Autonomous Runtime
+              <div className="min-w-0">
+                <p className="text-[12.5px] font-semibold text-[#FAF0E4]">
+                  You&apos;re in control
                 </p>
-                <p className="mt-0.5 text-[11px] text-[#EAD7C5]">
-                  Playwright MCP · Parallel Pool
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[#D7B99B]">
+                  Always pauses and asks you before submitting a form or paying.
                 </p>
-              </>
-            )}
-          </GlassPanel>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Desktop Sticky Curved Rail */}
+      <aside
+        className={`hidden lg:block shrink-0 p-3 transition-all duration-300 ${
+          isCollapsed ? "w-[96px]" : "w-[274px]"
+        }`}
+      >
+        <div className="sticky top-3 h-[calc(100vh-1.5rem)]">
+          {sidebarContent}
         </div>
       </aside>
+
+      {/* Mobile Drawer */}
+      {isMobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <button
+            type="button"
+            aria-label="Close navigation"
+            onClick={onCloseMobile}
+            className="fixed inset-0 bg-[#2D1A10]/45"
+          />
+          <aside className="relative z-10 h-full w-[274px] max-w-[85vw]">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
     </>
   );
-});
+}
+
+export default Sidebar;

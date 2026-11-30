@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { GlassProvider } from "@/components/glassyui/glass-provider";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -14,23 +13,23 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "WebPilot AI – Autonomous Browser Agent",
+  title: "WebPilot AI — Smart Web Assistant",
   description:
-    "AI-powered autonomous browser agent dashboard for natural-language web task orchestration.",
+    "Your helpful browser assistant that visits websites, fills forms, compares options, and always checks with you before final actions.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
     <html
       lang="en"
-      data-lg-theme="dark"
-      data-lg-mode="tinted"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-[#120704] text-[#FAF5F0] flex flex-col">
-        <GlassProvider defaultTheme="dark">
-          {children}
-        </GlassProvider>
+      <body className="min-h-full bg-[#FAF4EC] text-[#2D1A10] flex flex-col">
+        {children}
       </body>
     </html>
   );

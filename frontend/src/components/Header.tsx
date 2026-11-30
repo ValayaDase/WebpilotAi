@@ -1,11 +1,10 @@
 "use client";
 
-import { memo } from "react";
-import { BellRing, Compass, Menu, Settings, User } from "lucide-react";
-import { GlassBadge } from "@/components/glassyui/glass-badge";
-import { GlassButton } from "@/components/glassyui/glass-button";
-import type { AppNotification } from "@/types/task";
+import React from "react";
+import { Menu, Settings, BellRing, PlusCircle } from "lucide-react";
 import { NotificationBell } from "./NotificationCenter";
+import { WebPilotLogo } from "./WebPilotLogo";
+import { AppNotification } from "@/types/task";
 
 export type SystemHealthState = "checking" | "ready" | "offline";
 
@@ -14,6 +13,8 @@ interface HeaderProps {
   healthState: SystemHealthState;
   pendingApprovalCount?: number;
   onReviewApprovals?: () => void;
+  onQuickCreateTask?: () => void;
+  showCreateButton?: boolean;
   notifications?: AppNotification[];
   onMarkAllNotificationsRead?: () => void;
   onClearNotifications?: () => void;
@@ -22,122 +23,122 @@ interface HeaderProps {
   onOpenSettings: () => void;
 }
 
-export const Header = memo(function Header({
+export function Header({
   title,
   healthState,
   pendingApprovalCount = 0,
   onReviewApprovals,
+  onQuickCreateTask,
+  showCreateButton = false,
   notifications = [],
-  onMarkAllNotificationsRead = () => {},
-  onClearNotifications = () => {},
-  onSelectNotification = () => {},
+  onMarkAllNotificationsRead,
+  onClearNotifications,
+  onSelectNotification,
   onOpenMobileMenu,
   onOpenSettings,
 }: HeaderProps) {
-  const statusConfig = {
-    ready: {
-      label: "System Ready",
-      tone: "green" as const,
-      pillClass:
-        "border-emerald-400/35 bg-white/[0.12] text-[#FAF5F0] shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] backdrop-blur-md",
-    },
-    checking: {
-      label: "Checking",
-      tone: "neutral" as const,
-      pillClass:
-        "border-white/22 bg-white/[0.1] text-[#FAF5F0] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-md",
-    },
-    offline: {
-      label: "Backend Offline",
-      tone: "orange" as const,
-      pillClass:
-        "border-amber-400/45 bg-amber-500/20 text-amber-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-md",
-    },
-  }[healthState];
+  const statusStyles =
+    healthState === "ready"
+      ? {
+          pill: "bg-[#EAF2E8] text-[#285A34] border-[#C1D8BD]",
+          dot: "bg-[#3C8D4E]",
+          label: "Assistant Ready",
+        }
+      : healthState === "checking"
+        ? {
+            pill: "bg-[#F8ECDC] text-[#7D4B24] border-[#E3C6A4]",
+            dot: "bg-[#C28448]",
+            label: "Connecting...",
+          }
+        : {
+            pill: "bg-[#FBE5E2] text-[#9A2F26] border-[#E8B3AC]",
+            dot: "bg-[#C84336]",
+            label: "Offline",
+          };
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b border-white/15 bg-[#150A07]/56 px-3 shadow-[0_8px_30px_-14px_rgba(0,0,0,0.45)] backdrop-blur-lg sm:px-6 lg:px-8">
-      <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-        <GlassButton
-          type="button"
-          size="sm"
-          variant="soft"
-          lens={false}
-          onClick={onOpenMobileMenu}
-          className="inline-flex h-9 w-9 shrink-0 rounded-xl border border-white/22 bg-white/[0.12] p-0 !text-[#FAF5F0] lg:hidden"
-          aria-label="Open navigation menu"
-        >
-          <Menu className="h-4 w-4" />
-        </GlassButton>
+    <header className="sticky top-0 z-30 px-4 sm:px-6 pt-3 pb-1">
+      <div className="wp-surface mx-auto flex max-w-[1440px] items-center justify-between gap-3 rounded-full border border-[#E6D5C1] bg-[#FDFBF8] px-4 sm:px-6 py-2.5 shadow-sm">
+        {/* Left: Mobile Drawer Trigger + Section Heading */}
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onOpenMobileMenu}
+            aria-label="Open menu"
+            className="inline-flex lg:hidden h-9 w-9 items-center justify-center rounded-full bg-[#F3E8D9] text-[#4A2B18] border border-[#E0CBB2] hover:bg-[#EAD8C2] transition-colors cursor-pointer"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
 
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#493629] text-[#FAF8F5] ring-1 ring-white/25 lg:hidden">
-          <Compass className="h-4 w-4" />
+          <WebPilotLogo size={34} variant="badge" className="hidden sm:inline-flex" />
+
+          <div className="min-w-0">
+            <h1 className="text-[16px] sm:text-[18px] font-bold tracking-tight text-[#2D1A10] truncate">
+              {title}
+            </h1>
+          </div>
         </div>
 
-        <h1 className="truncate text-base font-semibold tracking-tight text-[#FAF8F5] drop-shadow-xs sm:text-lg">
-          {title}
-        </h1>
-      </div>
+        {/* Right: Quick Create, Approval Pill, Connection Status, Bell, Settings */}
+        <div className="flex items-center gap-2 shrink-0">
+          {showCreateButton && onQuickCreateTask && (
+            <button
+              type="button"
+              onClick={onQuickCreateTask}
+              className="wp-btn-brown hidden md:inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-4 py-2 text-[12.5px] font-semibold text-[#FDFBF8] shadow-sm cursor-pointer"
+            >
+              <PlusCircle className="h-3.5 w-3.5" />
+              Create Task
+            </button>
+          )}
 
-      <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-        {pendingApprovalCount > 0 && (
-          <GlassButton
-            type="button"
-            size="sm"
-            variant="soft"
-            lens={false}
-            onClick={onReviewApprovals}
-            className="inline-flex items-center gap-1.5 rounded-full border border-orange-400/50 bg-orange-500/20 px-2.5 py-1.5 text-xs font-semibold !text-orange-100 hover:bg-orange-500/30 sm:px-3"
-            title="Pending form/checkout approvals require your response"
+          {pendingApprovalCount > 0 && onReviewApprovals && (
+            <button
+              type="button"
+              onClick={onReviewApprovals}
+              className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#F9DFC3] to-[#F3CA9E] border border-[#DEAA76] px-3.5 py-1.5 text-[12px] font-semibold text-[#6B3113] shadow-sm hover:brightness-98 transition-all cursor-pointer"
+            >
+              <BellRing className="h-3.5 w-3.5 wp-animate-bell text-[#8E3C16]" />
+              <span>
+                {pendingApprovalCount} Waiting for You
+              </span>
+            </button>
+          )}
+
+          <div
+            className={`hidden sm:inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[12px] font-semibold ${statusStyles.pill}`}
           >
-            <BellRing className="h-3.5 w-3.5 text-orange-300" />
-            <span className="hidden sm:inline">
-              {pendingApprovalCount} Pending Approval
-              {pendingApprovalCount > 1 ? "s" : ""}
+            <span className="relative flex h-2.5 w-2.5 items-center justify-center">
+              {healthState === "ready" && (
+                <span className="wp-animate-beacon absolute inline-flex h-full w-full rounded-full bg-[#3C8D4E]" />
+              )}
+              <span
+                className={`relative inline-flex h-2 w-2 rounded-full ${statusStyles.dot}`}
+              />
             </span>
-            <span className="sm:hidden">{pendingApprovalCount}</span>
-          </GlassButton>
-        )}
+            {statusStyles.label}
+          </div>
 
-        <GlassBadge
-          dot
-          tone={statusConfig.tone}
-          className={`px-2.5 py-1.5 text-[11px] font-semibold sm:px-3 sm:text-xs ${statusConfig.pillClass}`}
-        >
-          <span className="hidden sm:inline">{statusConfig.label}</span>
-          <span className="sm:hidden">Ready</span>
-        </GlassBadge>
+          <NotificationBell
+            notifications={notifications}
+            onMarkAllRead={onMarkAllNotificationsRead ?? (() => {})}
+            onClearAll={onClearNotifications ?? (() => {})}
+            onSelectNotification={onSelectNotification ?? (() => {})}
+          />
 
-        <NotificationBell
-          notifications={notifications}
-          onMarkAllRead={onMarkAllNotificationsRead}
-          onClearAll={onClearNotifications}
-          onSelectNotification={onSelectNotification}
-        />
-
-        <GlassButton
-          type="button"
-          size="sm"
-          variant="soft"
-          lens={false}
-          onClick={onOpenSettings}
-          className="hidden h-9 w-9 items-center justify-center rounded-xl border border-white/22 bg-white/[0.12] p-0 !text-[#FAF5F0] sm:inline-flex"
-          aria-label="Settings"
-          title="Settings"
-        >
-          <Settings className="h-4 w-4" />
-        </GlassButton>
-
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-white/[0.14] text-[#FAF5F0] shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] backdrop-blur-md transition-colors hover:bg-white/[0.22]"
-          title="Workspace Profile & Settings"
-          aria-label="User avatar placeholder"
-        >
-          <User className="h-4 w-4" />
-        </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Open settings"
+            title="Settings"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F4E9DA] text-[#58351F] border border-[#E0CBB2] hover:bg-[#EAD8C2] transition-colors cursor-pointer"
+          >
+            <Settings className="h-4 w-4 transition-transform duration-300 hover:rotate-45" />
+          </button>
+        </div>
       </div>
     </header>
   );
-});
+}
+
+export default Header;

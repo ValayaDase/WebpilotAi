@@ -1,82 +1,51 @@
-import { Compass, Database, Workflow, type LucideIcon } from "lucide-react";
-import { GlassBadge } from "@/components/glassyui/glass-badge";
-import { GlassPanel } from "@/components/glassyui/glass-panel";
+"use client";
 
-interface FeatureItem {
-  title: string;
-  description: string;
-  icon: LucideIcon;
-}
+import React from "react";
+import { Compass, ShieldCheck, Layers } from "lucide-react";
 
-const FEATURES: FeatureItem[] = [
+const CARDS = [
   {
-    title: "Autonomous Navigation",
-    description: "Navigate multiple websites automatically.",
+    title: "Browses like a person",
+    description:
+      "Clicks buttons, reads pages, and extracts results from sites even when there is no API.",
     icon: Compass,
   },
   {
-    title: "Intelligent Extraction",
-    description: "Extract structured information from web pages.",
-    icon: Database,
+    title: "Fills forms carefully",
+    description:
+      "Enters details on multi-step forms and lets you inspect every field first.",
+    icon: Layers,
   },
   {
-    title: "Smart Task Execution",
-    description: "Execute multi-step browser workflows.",
-    icon: Workflow,
+    title: "Always checks with you",
+    description:
+      "Pauses before final submission or checkout so nothing happens without your okay.",
+    icon: ShieldCheck,
   },
 ];
 
-export function FeatureCards() {
+export default function FeatureCards() {
   return (
-    <section aria-label="Planned capabilities" className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold uppercase tracking-wider text-[#FAF8F5] drop-shadow-xs">
-          Platform Capabilities
-        </h3>
-        <span className="text-xs font-medium text-[#F1DFCE] drop-shadow-xs">
-          Upcoming integrations
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        {FEATURES.map((feature) => {
-          const Icon = feature.icon;
-          return (
-            <GlassPanel
-              key={feature.title}
-              variant="card"
-              interactive
-              preset="standard"
-              lens={false}
-              className="flex flex-col justify-between rounded-2xl border border-white/22 bg-[#160A07]/46 p-5 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.26)] backdrop-blur-md"
-            >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/22 bg-white/[0.12] text-amber-200 shadow-2xs">
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <GlassBadge
-                    tone="neutral"
-                    className="border border-white/20 bg-white/[0.1] text-[11px] font-medium text-[#FAF5F0]"
-                  >
-                    Planned
-                  </GlassBadge>
-                </div>
-
-                <div className="space-y-1">
-                  <h4 className="text-base font-semibold text-[#FAF5F0]">
-                    {feature.title}
-                  </h4>
-                  <p className="text-sm leading-relaxed text-[#DFCBB8]">
-                    {feature.description}
-                  </p>
-                </div>
-              </div>
-            </GlassPanel>
-          );
-        })}
-      </div>
+    <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      {CARDS.map((card) => {
+        const Icon = card.icon;
+        return (
+          <div
+            key={card.title}
+            className="wp-surface wp-card-lift rounded-3xl border border-[#E6D5C1] bg-[#FDFBF8] p-5 shadow-sm"
+          >
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-[#F3E5D4] to-[#E5CBB0] text-[#6B3E23]">
+              <Icon className="h-5 w-5" />
+            </div>
+            <h3 className="mt-3 text-[15px] font-bold text-[#2D1A10]">
+              {card.title}
+            </h3>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-[#7A5C47]">
+              {card.description}
+            </p>
+          </div>
+        );
+      })}
     </section>
   );
 }
-

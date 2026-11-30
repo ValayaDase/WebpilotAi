@@ -17,8 +17,6 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { GlassButton } from "@/components/glassyui/glass-button";
-import { GlassPanel } from "@/components/glassyui/glass-panel";
 import { fetchTaskById } from "@/lib/api";
 import type { Task } from "@/types/task";
 import { LiveBrowserPreview } from "./LiveBrowserPreview";
@@ -33,6 +31,7 @@ import {
   APPROVAL_TASK_STATUSES,
   STATUS_BADGE_STYLES,
   formatTaskDate,
+  getFriendlyStatusLabel,
   getTaskProgressStats,
 } from "./taskUiHelpers";
 
@@ -169,113 +168,90 @@ export const TaskDetailsView = memo(function TaskDetailsView({
       role="dialog"
       aria-modal="true"
       aria-label="Task details"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#120704]/75 p-2 backdrop-blur-xs sm:p-4 lg:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2D1A10]/60 p-2 sm:p-4 lg:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <GlassPanel
-        variant="panel"
-        preset="standard"
-        lens={false}
-        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/22 bg-[#1A0B07]/96 p-0 text-[#FAF5F0] shadow-[0_28px_70px_-16px_rgba(0,0,0,0.85)]"
-      >
+      <div className="wp-surface wp-animate-enter flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[2rem] border border-[#D7BD9E] bg-[#FDFBF8] p-0 text-[#2D1A10] shadow-2xl">
         {/* Top Modal Header */}
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/15 bg-black/30 px-4 py-4 sm:px-6">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E7D5C0] bg-gradient-to-r from-[#F8EFE3] to-[#F3E5D4] px-4 py-4 sm:px-6">
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${badgeStyle}`}
+                className={`inline-flex items-center rounded-full border px-3 py-1 text-[11px] font-semibold ${badgeStyle}`}
               >
-                {fullTask.status.replaceAll("_", " ")}
+                {getFriendlyStatusLabel(fullTask.status)}
               </span>
-              <span className="font-mono text-[11px] text-[#DFCBB8]">
-                {fullTask.id}
-              </span>
-              <span className="inline-flex items-center gap-1 text-[11px] text-[#DFCBB8]">
+              <span className="inline-flex items-center gap-1 text-[11.5px] text-[#7A5C47]">
                 <Clock className="h-3 w-3" />
                 {formatTaskDate(fullTask.createdAt)}
               </span>
             </div>
-            <p className="text-sm font-semibold leading-snug text-[#FAF5F0] sm:text-base">
+            <p className="text-[15px] font-bold leading-snug text-[#2D1A10] sm:text-[17px]">
               {fullTask.instruction}
             </p>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {canPause && (
-              <GlassButton
+              <button
                 type="button"
-                size="sm"
-                variant="soft"
-                lens={false}
                 disabled={isControlBusy}
                 onClick={() => void onPauseTask(fullTask.id)}
-                className="inline-flex items-center gap-1 rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1.5 text-xs font-semibold !text-amber-100"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#DFB989] bg-[#FBEBD6] px-3.5 py-1.5 text-xs font-semibold text-[#7A4414] hover:bg-[#F5DCBA] transition-colors disabled:opacity-50 cursor-pointer"
               >
                 <Pause className="h-3.5 w-3.5" />
                 <span>Pause</span>
-              </GlassButton>
+              </button>
             )}
             {canResume && (
-              <GlassButton
+              <button
                 type="button"
-                size="sm"
-                variant="prominent"
-                lens={false}
                 disabled={isControlBusy}
                 onClick={() => void onResumeTask(fullTask.id)}
-                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white"
+                className="wp-btn-brown inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-3.5 py-1.5 text-xs font-semibold text-[#FDFBF8] shadow-sm disabled:opacity-50 cursor-pointer"
               >
                 <Play className="h-3.5 w-3.5" />
                 <span>Resume</span>
-              </GlassButton>
+              </button>
             )}
             {canStop && (
-              <GlassButton
+              <button
                 type="button"
-                size="sm"
-                variant="soft"
-                lens={false}
                 disabled={isControlBusy}
                 onClick={() => void onStopTask(fullTask.id)}
-                className="inline-flex items-center gap-1 rounded-lg border border-red-400/45 bg-red-500/20 px-2.5 py-1.5 text-xs font-semibold !text-red-100"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5B0A8] bg-[#FBE5E2] px-3.5 py-1.5 text-xs font-semibold text-[#8E2B22] hover:bg-[#F6D3CD] transition-colors disabled:opacity-50 cursor-pointer"
               >
                 <Square className="h-3 w-3 fill-current" />
                 <span>Stop</span>
-              </GlassButton>
+              </button>
             )}
-            <GlassButton
+            <button
               type="button"
-              size="sm"
-              variant="soft"
-              lens={false}
               onClick={refreshFullTask}
               disabled={isLoadingFull}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/[0.08] p-0 !text-[#FAF5F0]"
+              className="wp-btn-cream inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#DFC9AF] bg-[#FBF6F0] text-[#4A2B18] cursor-pointer"
               aria-label="Refresh task details"
               title="Refresh details"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isLoadingFull ? "animate-spin" : ""}`}
               />
-            </GlassButton>
-            <GlassButton
+            </button>
+            <button
               type="button"
-              size="sm"
-              variant="ghost"
-              lens={false}
               onClick={onClose}
               aria-label="Close task details"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/[0.08] p-0 !text-[#FAF5F0] hover:bg-white/[0.16]"
+              className="wp-btn-cream inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#DFC9AF] bg-[#FBF6F0] text-[#4A2B18] cursor-pointer"
             >
               <X className="h-4 w-4" />
-            </GlassButton>
+            </button>
           </div>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-white/15 bg-black/25 px-4 py-2 sm:px-6">
+        <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[#E7D5C0] bg-[#FAF4EC] px-4 py-2.5 sm:px-6">
           {TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -296,20 +272,26 @@ export const TaskDetailsView = memo(function TaskDetailsView({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                   active
-                    ? "border-amber-400/50 bg-amber-500/20 text-[#FAF5F0]"
-                    : "border-transparent text-[#DFCBB8] hover:bg-white/[0.08] hover:text-white"
+                    ? "bg-gradient-to-r from-[#7B492A] to-[#58321C] text-[#FDFBF8] shadow-sm"
+                    : "text-[#6B4E3B] hover:bg-[#EFE2D1] hover:text-[#2D1A10]"
                 }`}
               >
                 <Icon
                   className={`h-3.5 w-3.5 ${
-                    active ? "text-amber-300" : "text-[#DFCBB8]"
+                    active ? "text-[#FFE6C7]" : "text-[#8E5731]"
                   }`}
                 />
                 <span>{tab.label}</span>
                 {countBadge > 0 && (
-                  <span className="rounded-full bg-white/15 px-1.5 py-0.2 text-[10px] font-semibold text-[#FAF5F0]">
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                      active
+                        ? "bg-[#FDFBF8]/20 text-[#FDFBF8]"
+                        : "bg-[#E7D5C0] text-[#4A2B18]"
+                    }`}
+                  >
                     {countBadge}
                   </span>
                 )}
@@ -319,19 +301,19 @@ export const TaskDetailsView = memo(function TaskDetailsView({
         </div>
 
         {/* Tab Panel Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+        <div className="flex-1 overflow-y-auto bg-[#FDFBF8] p-4 sm:p-6">
           {isLoadingFull && (fullTask.logs?.length ?? 0) === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-xs text-[#DFCBB8]">
-              <Loader2 className="h-4 w-4 animate-spin text-amber-300" />
-              <span>Loading full task details...</span>
+            <div className="flex items-center justify-center gap-2 py-10 text-xs font-medium text-[#7A5C47]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#8E5731]" />
+              <span>Loading details...</span>
             </div>
           ) : null}
 
           {activeTab === "overview" && (
             <div className="space-y-4">
               {fullTask.error && (
-                <div className="rounded-xl border border-red-400/45 bg-red-950/55 p-3.5 text-xs text-red-100">
-                  <strong>Error:</strong> {fullTask.error}
+                <div className="rounded-2xl border border-[#E8B3AC] bg-[#FBE5E2] p-4 text-xs text-[#9A2F26]">
+                  <strong>Note:</strong> {fullTask.error}
                 </div>
               )}
 
@@ -342,43 +324,45 @@ export const TaskDetailsView = memo(function TaskDetailsView({
               />
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="rounded-xl border border-white/16 bg-white/[0.05] p-3.5">
-                  <p className="text-[11px] text-[#DFCBB8]">
-                    Execution Progress
+                <div className="rounded-2xl border border-[#E7D5C0] bg-[#FAF3EA] p-4">
+                  <p className="text-[11.5px] font-medium text-[#7A5C47]">
+                    Progress
                   </p>
-                  <p className="mt-1 text-sm font-semibold text-[#FAF5F0]">
+                  <p className="mt-1 text-[14px] font-bold text-[#2D1A10]">
                     {stats.totalSteps > 0
                       ? `${stats.completedSteps} / ${stats.totalSteps} steps`
-                      : fullTask.status.replaceAll("_", " ")}
+                      : getFriendlyStatusLabel(fullTask.status)}
                   </p>
-                  <p className="mt-0.5 text-[11px] text-[#DFCBB8]">
+                  <p className="mt-0.5 text-[11.5px] text-[#7A5C47]">
                     {stats.stepLabel}
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-white/16 bg-white/[0.05] p-3.5">
-                  <p className="text-[11px] text-[#DFCBB8]">Extracted Items</p>
-                  <p className="mt-1 text-sm font-semibold text-amber-300">
+                <div className="rounded-2xl border border-[#E7D5C0] bg-[#FAF3EA] p-4">
+                  <p className="text-[11.5px] font-medium text-[#7A5C47]">
+                    Results Found
+                  </p>
+                  <p className="mt-1 text-[14px] font-bold text-[#6B3E23]">
                     {fullTask.result?.extractedData?.totalFound ?? 0} verified
                     item(s)
                   </p>
-                  <p className="mt-0.5 text-[11px] text-[#DFCBB8]">
-                    Mode:{" "}
+                  <p className="mt-0.5 text-[11.5px] text-[#7A5C47]">
+                    Type:{" "}
                     {fullTask.result?.extractedData?.resultMode ||
                       fullTask.understanding?.workflowMode ||
                       "general"}
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-white/16 bg-white/[0.05] p-3.5">
-                  <p className="text-[11px] text-[#DFCBB8]">
-                    Cycles &amp; Logs
+                <div className="rounded-2xl border border-[#E7D5C0] bg-[#FAF3EA] p-4">
+                  <p className="text-[11.5px] font-medium text-[#7A5C47]">
+                    Browser Actions
                   </p>
-                  <p className="mt-1 text-sm font-semibold text-[#FAF5F0]">
-                    {fullTask.result?.totalCycles ?? 0} browser cycle(s)
+                  <p className="mt-1 text-[14px] font-bold text-[#2D1A10]">
+                    {fullTask.result?.totalCycles ?? 0} step(s) taken
                   </p>
-                  <p className="mt-0.5 text-[11px] text-[#DFCBB8]">
-                    {fullTask.logs?.length ?? 0} recorded log events
+                  <p className="mt-0.5 text-[11.5px] text-[#7A5C47]">
+                    {fullTask.logs?.length ?? 0} saved notes
                   </p>
                 </div>
               </div>
@@ -404,9 +388,9 @@ export const TaskDetailsView = memo(function TaskDetailsView({
             <div className="space-y-4">
               <ActivityLogsBlock task={fullTask} />
               {fullTask.result?.cycles && fullTask.result.cycles.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-[#F4D6BC]">
-                    Browser Execution Cycles ({fullTask.result.cycles.length})
+                <div className="space-y-2.5">
+                  <p className="text-[13px] font-bold text-[#4A2B18]">
+                    Step-by-step Browser Actions ({fullTask.result.cycles.length})
                   </p>
                   <div className="space-y-2">
                     {fullTask.result.cycles.map((c, idx) => {
@@ -425,30 +409,30 @@ export const TaskDetailsView = memo(function TaskDetailsView({
                       return (
                         <div
                           key={idx}
-                          className="rounded-xl border border-white/15 bg-white/[0.05] p-3 text-xs"
+                          className="rounded-2xl border border-[#E7D5C0] bg-[#FAF3EA] p-3.5 text-xs"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-mono font-semibold text-amber-300">
-                              Cycle {String(c.cycle ?? idx + 1)} ·{" "}
-                              {action?.tool || "step"}
+                            <span className="font-mono font-bold text-[#6B3E23]">
+                              Step {String(c.cycle ?? idx + 1)} ·{" "}
+                              {action?.tool || "action"}
                             </span>
                             <span
-                              className={`text-[11px] font-medium ${
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                                 verification?.passed === false
-                                  ? "text-red-300"
-                                  : "text-emerald-300"
+                                  ? "bg-[#FBE5E2] text-[#9A2F26]"
+                                  : "bg-[#E6EFE4] text-[#285A34]"
                               }`}
                             >
                               {verification?.passed === false
-                                ? "Failed / Retry"
-                                : "Verified"}
+                                ? "Retried"
+                                : "Done"}
                             </span>
                           </div>
                           {typeof c.thought === "string" && (
-                            <p className="mt-1 text-[#FAF5F0]">{c.thought}</p>
+                            <p className="mt-1.5 text-[#2D1A10]">{c.thought}</p>
                           )}
                           {verification?.reason && (
-                            <p className="mt-0.5 text-[11px] text-[#DFCBB8]">
+                            <p className="mt-0.5 text-[11.5px] text-[#7A5C47]">
                               {verification.reason}
                             </p>
                           )}
@@ -472,35 +456,35 @@ export const TaskDetailsView = memo(function TaskDetailsView({
                   onResolveApproval={onResolveApproval}
                 />
               ) : hasApproval && fullTask.pendingApproval ? (
-                <div className="rounded-xl border border-white/18 bg-white/[0.06] p-4 text-xs">
-                  <p className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                <div className="rounded-3xl border border-[#BAD2B5] bg-[#EAF2E8] p-4 text-xs text-[#285A34]">
+                  <p className="inline-flex items-center gap-1.5 font-bold">
                     <CheckCircle2 className="h-4 w-4" />
                     <span>
-                      Approval Record ({fullTask.pendingApproval.decision})
+                      Approval Recorded ({fullTask.pendingApproval.decision})
                     </span>
                   </p>
-                  <p className="mt-1.5 text-[#FAF5F0]">
+                  <p className="mt-1.5 text-[#2D1A10]">
                     {fullTask.pendingApproval.reason}
                   </p>
-                  <p className="mt-1 font-mono text-[11px] text-[#DFCBB8]">
+                  <p className="mt-1 font-mono text-[11px] text-[#5B3B25]">
                     Action: {fullTask.pendingApproval.action.tool} · Requested{" "}
                     {formatTaskDate(fullTask.pendingApproval.requestedAt)}
                     {fullTask.pendingApproval.resolvedAt
-                      ? ` · Resolved ${formatTaskDate(
+                      ? ` · Updated ${formatTaskDate(
                           fullTask.pendingApproval.resolvedAt
                         )}`
                       : ""}
                   </p>
                 </div>
               ) : (
-                <div className="rounded-xl border border-white/15 bg-white/[0.04] px-4 py-6 text-center text-xs text-[#DFCBB8]">
-                  No approval requests have been triggered for this task.
+                <div className="rounded-3xl border border-dashed border-[#D8BFA3] bg-[#FAF3EA] px-4 py-8 text-center text-xs text-[#7A5C47]">
+                  No approvals were needed for this task.
                 </div>
               )}
             </div>
           )}
         </div>
-      </GlassPanel>
+      </div>
     </div>
   );
 });

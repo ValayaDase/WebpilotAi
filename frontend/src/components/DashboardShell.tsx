@@ -8,7 +8,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Globe, PlusCircle } from "lucide-react";
 import {
   checkBackendHealth,
   createSchedule,
@@ -36,11 +35,8 @@ import type {
   TaskStatus,
 } from "@/types/task";
 import { ActiveTaskSection } from "./ActiveTaskSection";
-import { GlassButton } from "./glassyui/glass-button";
-import { GlassPanel } from "./glassyui/glass-panel";
-import Grainient from "./Grainient";
+import DashboardAnalytics from "./DashboardAnalytics";
 import { Header, type SystemHealthState } from "./Header";
-import { LiveBrowserPreview } from "./LiveBrowserPreview";
 import { NotificationToastStack } from "./NotificationCenter";
 import { RecentTasks } from "./RecentTasks";
 import { SchedulesPanel } from "./SchedulesPanel";
@@ -52,7 +48,6 @@ import {
   ACTIVE_TASK_STATUSES,
   APPROVAL_TASK_STATUSES,
 } from "./taskUiHelpers";
-import { WelcomeSection } from "./WelcomeSection";
 
 function buildTaskNotification(
   task: Task,
@@ -163,7 +158,8 @@ function writeLocalBoolPref(key: string, next: boolean) {
 const MAX_VISIBLE_TOASTS = 3;
 
 export function DashboardShell() {
-  const [activeNav, setActiveNav] = useState<NavItemId>("overview");
+  const [activeNav, setActiveNav] = useState<NavItemId>("dashboard");
+  const [focusTaskInputCount, setFocusTaskInputCount] = useState(0);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [healthState, setHealthState] = useState<SystemHealthState>("checking");
@@ -624,7 +620,7 @@ export function DashboardShell() {
           },
         });
 
-        setActiveNav((curr) => (curr === "new-task" ? "overview" : curr));
+        setActiveNav("tasks");
 
         try {
           const execResp = await executeTask(
@@ -665,6 +661,7 @@ export function DashboardShell() {
       lastMutationAtRef.current = Date.now();
       setDismissedBannerId(null);
       setActiveTaskId(taskId);
+      setActiveNav("tasks");
       setShowActiveLivePreview(autoOpenPreview);
       setExecutingTaskId(taskId);
 
@@ -912,6 +909,7 @@ export function DashboardShell() {
         setActiveTaskId(response.task.id);
         setDismissedBannerId(null);
         upsertTaskAndNotify(response.task);
+        setActiveNav("tasks");
       }
       setTimeout(() => {
         void fetchSchedules()
@@ -970,6 +968,11 @@ export function DashboardShell() {
     () => tasks.filter((item) => ACTIVE_TASK_STATUSES.has(item.status)).length,
     [tasks]
   );
+  const handleCreateTaskRedirect = useCallback(() => {
+    setActiveNav("tasks");
+    setFocusTaskInputCount((count) => count + 1);
+  }, []);
+
   const modalTask = useMemo(
     () =>
       detailsModal
@@ -977,58 +980,9 @@ export function DashboardShell() {
         : null,
     [detailsModal, tasks]
   );
-  const activityPreviewTask = useMemo(
-    () =>
-      activeTask ??
-      tasks.find((t) =>
-        [
-          "running",
-          "planning",
-          "paused",
-          "pending_form_approval",
-          "awaiting_approval",
-          "completed",
-          "stopped",
-          "failed",
-        ].includes(t.status)
-      ) ??
-      null,
-    [activeTask, tasks]
-  );
 
   return (
-    <div className="relative min-h-screen overflow-x-clip bg-[#120704] text-[#FAF5F0]">
-      <div
-        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
-        style={{ contain: "strict" }}
-      >
-        <Grainient
-          colors={["#000000", "#2a0f0a", "#9a3412", "#f97316", "#c1891b"]}
-          angle={55}
-          flow={0.8}
-          silk={0.35}
-          grainAmount={0.08}
-          type="linear"
-          bands={1}
-          softness={1}
-          scale={1}
-          speed={1}
-          grainSize={1.2}
-          grainAnimated
-          contrast={1}
-          saturation={1}
-          variation={0}
-          interactive
-          stir={1}
-          clickSwirl
-          intro
-          lightMode={false}
-          dpr={1.25}
-          style={{ contain: "strict" }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent to-black/35" />
-      </div>
-
+    <div className="relative flex min-h-screen bg-[#FAF4EC] text-[#2D1A10]">
       <Sidebar
         activeNav={activeNav}
         onSelectNav={setActiveNav}
@@ -1040,20 +994,18 @@ export function DashboardShell() {
         pendingApprovalCount={pendingApprovalTasks.length}
       />
 
-      <div
-        className={`relative z-10 flex min-h-screen flex-col transition-all duration-200 ${
-          isSidebarCollapsed ? "lg:pl-20" : "lg:pl-64"
-        }`}
-      >
+      <div className="flex min-w-0 flex-1 flex-col">
         <Header
           title={activeNavItem.label}
           healthState={healthState}
           pendingApprovalCount={pendingApprovalTasks.length}
+          showCreateButton={activeNav !== "tasks"}
+          onQuickCreateTask={handleCreateTaskRedirect}
           onReviewApprovals={() => {
             if (pendingApprovalTasks[0]) {
               handleOpenDetails(pendingApprovalTasks[0].id, "approval");
             } else {
-              setActiveNav("my-tasks");
+              setActiveNav("tasks");
             }
           }}
           notifications={notifications}
@@ -1064,11 +1016,25 @@ export function DashboardShell() {
           onOpenSettings={() => setActiveNav("settings")}
         />
 
-        <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-3 py-5 sm:px-6 sm:py-6 lg:px-8">
-          {activeNav === "overview" && (
-            <>
-              <WelcomeSection />
-              <TaskInputCard onSubmitTask={handleTaskSubmitAndRun} />
+        <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-6 px-4 py-5 sm:px-6 sm:py-6">
+          {activeNav === "dashboard" && (
+            <DashboardAnalytics
+              tasks={tasks}
+              schedules={schedules}
+              onCreateTask={handleCreateTaskRedirect}
+              onGoToTasks={() => setActiveNav("tasks")}
+              onGoToSchedules={() => setActiveNav("scheduled-tasks")}
+              onOpenTaskDetails={(task) => handleOpenDetails(task.id, "overview")}
+              onReviewApproval={(task) => handleOpenDetails(task.id, "approval")}
+            />
+          )}
+
+          {activeNav === "tasks" && (
+            <div className="space-y-6">
+              <TaskInputCard
+                focusTrigger={focusTaskInputCount}
+                onSubmitTask={handleTaskSubmitAndRun}
+              />
 
               {activeTask && (
                 <ActiveTaskSection
@@ -1079,7 +1045,7 @@ export function DashboardShell() {
                   onToggleLivePreview={() =>
                     setShowActiveLivePreview((prev) => !prev)
                   }
-                  onOpenDetails={handleOpenDetails}
+                  onOpenDetails={(id) => handleOpenDetails(id, "overview")}
                   onDismissCompleted={() => setDismissedBannerId(activeTask.id)}
                   onPauseTask={handlePauseTask}
                   onResumeTask={handleResumeTask}
@@ -1087,53 +1053,6 @@ export function DashboardShell() {
                   onResolveApproval={handleResolveApproval}
                 />
               )}
-
-              <RecentTasks
-                title="Recent Tasks"
-                tasks={tasks}
-                isLoading={isLoadingTasks}
-                activeTaskId={activeTask?.id ?? null}
-                busyControlTaskId={busyControlTaskId}
-                onRefresh={() => void loadTasksSummary()}
-                onOpenDetails={(id) => handleOpenDetails(id, "overview")}
-                onExecuteTask={handleExecuteTask}
-                onPauseTask={handlePauseTask}
-                onResumeTask={handleResumeTask}
-                onStopTask={handleStopTask}
-              />
-            </>
-          )}
-
-          {activeNav === "new-task" && (
-            <div className="space-y-6">
-              <WelcomeSection />
-              <TaskInputCard onSubmitTask={handleTaskSubmitAndRun} />
-            </div>
-          )}
-
-          {activeNav === "my-tasks" && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <h2 className="text-2xl font-semibold tracking-tight text-[#FAF8F5] drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
-                    My Tasks
-                  </h2>
-                  <p className="text-sm text-[#F5E6D8] drop-shadow-[0_1px_6px_rgba(0,0,0,0.6)]">
-                    Search, filter, monitor, and inspect every automation task.
-                  </p>
-                </div>
-                <GlassButton
-                  type="button"
-                  size="sm"
-                  variant="prominent"
-                  lens={false}
-                  onClick={() => setActiveNav("new-task")}
-                  className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-medium text-[#FAF8F5]"
-                >
-                  <PlusCircle className="h-4 w-4" />
-                  <span>New Task</span>
-                </GlassButton>
-              </div>
 
               <RecentTasks
                 title="All Tasks"
@@ -1166,60 +1085,24 @@ export function DashboardShell() {
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <h2 className="text-2xl font-semibold tracking-tight text-[#FAF8F5] drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
-                    Activity &amp; History
+                  <h2 className="text-2xl font-bold tracking-tight text-[#2D1A10]">
+                    Task History
                   </h2>
-                  <p className="text-sm text-[#F5E6D8] drop-shadow-[0_1px_6px_rgba(0,0,0,0.6)]">
-                    Live Playwright stream and historical task execution records.
+                  <p className="text-[14px] text-[#7A5C47]">
+                    Review past tasks, inspect what WebPilot found, or check activity notes.
                   </p>
                 </div>
-                <GlassButton
+                <button
                   type="button"
-                  size="sm"
-                  variant="soft"
-                  lens={false}
-                  onClick={() => setActiveNav("overview")}
-                  className="rounded-xl border border-white/24 bg-white/[0.12] px-4 py-2 text-sm font-medium !text-[#FAF5F0]"
+                  onClick={() => setActiveNav("dashboard")}
+                  className="wp-btn-cream rounded-full border border-[#DFC9AF] bg-[#FBF6F0] px-4 py-2 text-[13px] font-semibold text-[#4A2B18] cursor-pointer"
                 >
-                  Back to Overview
-                </GlassButton>
+                  Back to Dashboard
+                </button>
               </div>
 
-              {activityPreviewTask ? (
-                <LiveBrowserPreview
-                  key={`activity-${activityPreviewTask.id}`}
-                  task={activityPreviewTask}
-                  isStartingExecution={
-                    executingTaskId === activityPreviewTask.id
-                  }
-                  isControlBusy={busyControlTaskId === activityPreviewTask.id}
-                  onPauseTask={handlePauseTask}
-                  onResumeTask={handleResumeTask}
-                  onStopTask={handleStopTask}
-                />
-              ) : (
-                <GlassPanel
-                  variant="panel"
-                  preset="standard"
-                  lens={false}
-                  className="rounded-2xl border border-white/22 bg-[#160A07]/48 p-8 text-center text-[#FAF5F0] shadow-[0_22px_50px_-14px_rgba(0,0,0,0.62)] backdrop-blur-md"
-                >
-                  <div className="mx-auto flex max-w-md flex-col items-center gap-3">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/20 bg-white/[0.1] text-amber-200">
-                      <Globe className="h-5 w-5" />
-                    </div>
-                    <p className="text-sm font-medium text-[#FAF5F0]">
-                      No browser session active yet.
-                    </p>
-                    <p className="text-xs text-[#DFCBB8]">
-                      Submit &amp; Run a task on Overview to stream Chromium activity live here.
-                    </p>
-                  </div>
-                </GlassPanel>
-              )}
-
               <RecentTasks
-                title="Execution History"
+                title="Past Runs & Logs"
                 tasks={tasks}
                 isLoading={isLoadingTasks}
                 activeTaskId={activeTask?.id ?? null}
