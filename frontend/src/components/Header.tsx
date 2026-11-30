@@ -1,16 +1,27 @@
 "use client";
 
 import React from "react";
-import { Menu, Settings, BellRing, PlusCircle } from "lucide-react";
+import {
+  Menu,
+  Settings,
+  BellRing,
+  PlusCircle,
+  LogIn,
+  LogOut,
+  UserRound,
+} from "lucide-react";
 import { NotificationBell } from "./NotificationCenter";
 import { WebPilotLogo } from "./WebPilotLogo";
-import { AppNotification } from "@/types/task";
+import { AppNotification, AuthUser } from "@/types/task";
 
 export type SystemHealthState = "checking" | "ready" | "offline";
 
 interface HeaderProps {
   title: string;
   healthState: SystemHealthState;
+  currentUser?: AuthUser | null;
+  onOpenLogin?: () => void;
+  onLogout?: () => void;
   pendingApprovalCount?: number;
   onReviewApprovals?: () => void;
   onQuickCreateTask?: () => void;
@@ -26,6 +37,9 @@ interface HeaderProps {
 export function Header({
   title,
   healthState,
+  currentUser = null,
+  onOpenLogin,
+  onLogout,
   pendingApprovalCount = 0,
   onReviewApprovals,
   onQuickCreateTask,
@@ -37,6 +51,7 @@ export function Header({
   onOpenMobileMenu,
   onOpenSettings,
 }: HeaderProps) {
+  const isAuthenticated = Boolean(currentUser);
   const statusStyles =
     healthState === "ready"
       ? {
@@ -79,20 +94,22 @@ export function Header({
           </div>
         </div>
 
-        {/* Right: Quick Create, Approval Pill, Connection Status, Bell, Settings */}
+        {/* Right: Quick Create, Approval Pill, Connection Status, Bell, Settings, Auth */}
         <div className="flex items-center gap-2 shrink-0">
           {showCreateButton && onQuickCreateTask && (
             <button
               type="button"
+              disabled={!isAuthenticated}
               onClick={onQuickCreateTask}
-              className="wp-btn-brown hidden md:inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-4 py-2 text-[12.5px] font-semibold text-[#FDFBF8] shadow-sm cursor-pointer"
+              title={isAuthenticated ? "Create Task" : "Sign in to create tasks"}
+              className="wp-btn-brown hidden md:inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-4 py-2 text-[12.5px] font-semibold text-[#FDFBF8] shadow-sm disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               <PlusCircle className="h-3.5 w-3.5" />
               Create Task
             </button>
           )}
 
-          {pendingApprovalCount > 0 && onReviewApprovals && (
+          {isAuthenticated && pendingApprovalCount > 0 && onReviewApprovals && (
             <button
               type="button"
               onClick={onReviewApprovals}
@@ -119,22 +136,56 @@ export function Header({
             {statusStyles.label}
           </div>
 
-          <NotificationBell
-            notifications={notifications}
-            onMarkAllRead={onMarkAllNotificationsRead ?? (() => {})}
-            onClearAll={onClearNotifications ?? (() => {})}
-            onSelectNotification={onSelectNotification ?? (() => {})}
-          />
+          {isAuthenticated && (
+            <NotificationBell
+              notifications={notifications}
+              onMarkAllRead={onMarkAllNotificationsRead ?? (() => {})}
+              onClearAll={onClearNotifications ?? (() => {})}
+              onSelectNotification={onSelectNotification ?? (() => {})}
+            />
+          )}
 
           <button
             type="button"
+            disabled={!isAuthenticated}
             onClick={onOpenSettings}
             aria-label="Open settings"
-            title="Settings"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F4E9DA] text-[#58351F] border border-[#E0CBB2] hover:bg-[#EAD8C2] transition-colors cursor-pointer"
+            title={isAuthenticated ? "Settings" : "Sign in to open settings"}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F4E9DA] text-[#58351F] border border-[#E0CBB2] hover:bg-[#EAD8C2] transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
           >
             <Settings className="h-4 w-4 transition-transform duration-300 hover:rotate-45" />
           </button>
+
+          {isAuthenticated && currentUser ? (
+            <div className="flex items-center gap-1.5 rounded-full border border-[#DEC9B1] bg-[#F6EDE1] pl-2.5 pr-1 py-1">
+              <UserRound className="h-3.5 w-3.5 text-[#7A4B2A]" />
+              <span className="hidden sm:inline max-w-[110px] truncate text-[12px] font-bold text-[#2D1A10]">
+                {currentUser.name}
+              </span>
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  title="Sign out"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#4A2B18] px-2.5 py-1 text-[11px] font-semibold text-[#FDFBF8] hover:bg-[#643A22] transition-colors cursor-pointer"
+                >
+                  <LogOut className="h-3 w-3" />
+                  <span>Logout</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            onOpenLogin && (
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="wp-btn-brown inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-4 py-2 text-[12.5px] font-bold text-[#FDFBF8] shadow-sm cursor-pointer"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>Login</span>
+              </button>
+            )
+          )}
         </div>
       </div>
     </header>

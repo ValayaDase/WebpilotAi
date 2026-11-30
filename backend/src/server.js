@@ -4,6 +4,7 @@ import express from "express";
 import cors from "cors";
 import { connectDB } from "./config/db.js";
 import healthRoutes from "./routes/healthRoutes.js";
+import authRoutes from "./routes/authRoutes.js";
 import taskRoutes from "./routes/taskRoutes.js";
 import scheduleRoutes from "./routes/scheduleRoutes.js";
 import { startScheduler } from "./services/schedulerService.js";
@@ -23,8 +24,9 @@ app.use(
 );
 app.use(express.json({ limit: "6mb" }));
 
-// Core API routes (future agent/orchestrator endpoints can be mounted alongside these)
+// Core API routes
 app.use("/api/health", healthRoutes);
+app.use("/api/auth", authRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/schedules", scheduleRoutes);
 

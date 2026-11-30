@@ -7,9 +7,9 @@ import {
   updateScheduledJob,
 } from "../services/schedulerService.js";
 
-export async function getSchedules(_req, res, next) {
+export async function getSchedules(req, res, next) {
   try {
-    const jobs = await listScheduledJobs();
+    const jobs = await listScheduledJobs(req.user.id);
     return res.status(200).json({
       success: true,
       count: jobs.length,
@@ -55,6 +55,7 @@ export async function createSchedule(req, res, next) {
     }
 
     const job = await createScheduledJob({
+      userId: req.user.id,
       name,
       instruction,
       preferences:
@@ -80,7 +81,11 @@ export async function createSchedule(req, res, next) {
 
 export async function patchSchedule(req, res, next) {
   try {
-    const updated = await updateScheduledJob(req.params.id, req.body ?? {});
+    const updated = await updateScheduledJob(
+      req.params.id,
+      req.body ?? {},
+      req.user.id
+    );
     if (!updated) {
       return res.status(404).json({
         success: false,
@@ -99,7 +104,7 @@ export async function patchSchedule(req, res, next) {
 
 export async function removeSchedule(req, res, next) {
   try {
-    const deleted = await deleteScheduledJob(req.params.id);
+    const deleted = await deleteScheduledJob(req.params.id, req.user.id);
     if (!deleted) {
       return res.status(404).json({
         success: false,
@@ -119,7 +124,10 @@ export async function removeSchedule(req, res, next) {
 export async function runScheduleNow(req, res, next) {
   try {
     const wait = req.body?.wait === true;
-    const outcome = await triggerScheduledJob(req.params.id, { wait });
+    const outcome = await triggerScheduledJob(req.params.id, {
+      wait,
+      userId: req.user.id,
+    });
 
     if (!outcome) {
       return res.status(404).json({

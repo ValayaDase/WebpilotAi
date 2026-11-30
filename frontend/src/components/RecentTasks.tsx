@@ -39,6 +39,7 @@ interface RecentTasksProps {
   title?: string;
   tasks: Task[];
   isLoading: boolean;
+  isAuthenticated?: boolean;
   activeTaskId?: string | null;
   busyControlTaskId?: string | null;
   onRefresh: () => void;
@@ -240,6 +241,7 @@ export const RecentTasks = memo(function RecentTasks({
   title = "Your Tasks",
   tasks,
   isLoading,
+  isAuthenticated = true,
   activeTaskId,
   busyControlTaskId,
   onRefresh,
@@ -290,8 +292,8 @@ export const RecentTasks = memo(function RecentTasks({
         <button
           type="button"
           onClick={onRefresh}
-          disabled={isLoading}
-          className="wp-btn-cream inline-flex items-center gap-2 rounded-full border border-[#DFC9AF] bg-[#FBF6F0] px-4 py-2 text-[12.5px] font-semibold text-[#4A2B18] disabled:opacity-60 self-start sm:self-auto cursor-pointer"
+          disabled={!isAuthenticated || isLoading}
+          className="wp-btn-cream inline-flex items-center gap-2 rounded-full border border-[#DFC9AF] bg-[#FBF6F0] px-4 py-2 text-[12.5px] font-semibold text-[#4A2B18] disabled:opacity-45 disabled:cursor-not-allowed self-start sm:self-auto cursor-pointer"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 text-[#7A4B2A] ${

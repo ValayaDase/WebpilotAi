@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireAuth } from "../middleware/authMiddleware.js";
 import {
   createSchedule,
   getSchedules,
@@ -8,6 +9,8 @@ import {
 } from "../controllers/scheduleController.js";
 
 const router = Router();
+
+router.use(requireAuth);
 
 router.get("/", getSchedules);
 router.post("/", createSchedule);

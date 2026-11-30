@@ -15,6 +15,7 @@ import type {
   CreateSchedulePayload,
   ScheduledJob,
   ScheduleFrequency,
+  SiteTestAccount,
 } from "@/types/task";
 import { formatTaskDate } from "./taskUiHelpers";
 
@@ -31,6 +32,7 @@ const DAY_NAMES = [
 interface SchedulesPanelProps {
   jobs: ScheduledJob[];
   isLoading: boolean;
+  isAuthenticated?: boolean;
   onCreateJob: (payload: CreateSchedulePayload) => Promise<void>;
   onRunNow: (jobId: string) => Promise<void>;
   onToggleJob: (jobId: string, enabled: boolean) => Promise<void>;
@@ -40,6 +42,7 @@ interface SchedulesPanelProps {
 export const SchedulesPanel = memo(function SchedulesPanel({
   jobs,
   isLoading,
+  isAuthenticated = true,
   onCreateJob,
   onRunNow,
   onToggleJob,
@@ -52,8 +55,9 @@ export const SchedulesPanel = memo(function SchedulesPanel({
   const [frequency, setFrequency] = useState<ScheduleFrequency>("weekly");
   const [dayOfWeek, setDayOfWeek] = useState<number>(1);
   const [timeOfDay, setTimeOfDay] = useState("09:00");
-  const [testUsername, setTestUsername] = useState("");
-  const [testPassword, setTestPassword] = useState("");
+  const [siteAccounts, setSiteAccounts] = useState<SiteTestAccount[]>([
+    { site: "", username: "", password: "" },
+  ]);
   const [isSaving, setIsSaving] = useState(false);
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -69,8 +73,14 @@ export const SchedulesPanel = memo(function SchedulesPanel({
     setFeedback(null);
 
     try {
-      const hasAccount =
-        testUsername.trim().length > 0 || testPassword.length > 0;
+      const validAccounts = siteAccounts
+        .map((acct) => ({
+          site: acct.site.trim(),
+          username: acct.username.trim(),
+          password: acct.password,
+        }))
+        .filter((acct) => acct.username.length > 0 || acct.password.length > 0);
+      const hasAccount = validAccounts.length > 0;
 
       await onCreateJob({
         name: name.trim(),
@@ -85,14 +95,15 @@ export const SchedulesPanel = memo(function SchedulesPanel({
             ? {
                 allowTestAccountLogin: true,
                 testAccount: {
-                  username: testUsername.trim(),
-                  password: testPassword,
+                  username: validAccounts[0].username,
+                  password: validAccounts[0].password,
                 },
+                testAccounts: validAccounts,
               }
             : {}),
         },
       });
-      setTestPassword("");
+      setSiteAccounts([{ site: "", username: "", password: "" }]);
       setFeedback("Weekly job saved! It will run automatically on schedule.");
     } catch (error) {
       setFeedback(
@@ -149,10 +160,11 @@ export const SchedulesPanel = memo(function SchedulesPanel({
               </label>
               <input
                 type="text"
+                disabled={!isAuthenticated}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Weekly Supplier Restock Check"
-                className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
+                className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-55 focus:border-[#9E6D43] focus:outline-none"
               />
             </div>
 
@@ -161,11 +173,12 @@ export const SchedulesPanel = memo(function SchedulesPanel({
                 How Often
               </label>
               <select
+                disabled={!isAuthenticated}
                 value={frequency}
                 onChange={(e) =>
                   setFrequency(e.target.value as ScheduleFrequency)
                 }
-                className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] focus:border-[#9E6D43] focus:outline-none cursor-pointer"
+                className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] disabled:opacity-55 focus:border-[#9E6D43] focus:outline-none cursor-pointer"
               >
                 <option value="weekly">Weekly</option>
                 <option value="daily">Daily</option>
@@ -180,9 +193,10 @@ export const SchedulesPanel = memo(function SchedulesPanel({
               <div className="flex gap-2">
                 {frequency === "weekly" && (
                   <select
+                    disabled={!isAuthenticated}
                     value={dayOfWeek}
                     onChange={(e) => setDayOfWeek(Number(e.target.value))}
-                    className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3 py-2.5 text-[13px] text-[#2D1A10] focus:border-[#9E6D43] focus:outline-none cursor-pointer"
+                    className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3 py-2.5 text-[13px] text-[#2D1A10] disabled:opacity-55 focus:border-[#9E6D43] focus:outline-none cursor-pointer"
                   >
                     {DAY_NAMES.map((day, idx) => (
                       <option key={day} value={idx}>
@@ -193,9 +207,10 @@ export const SchedulesPanel = memo(function SchedulesPanel({
                 )}
                 <input
                   type="time"
+                  disabled={!isAuthenticated}
                   value={timeOfDay}
                   onChange={(e) => setTimeOfDay(e.target.value)}
-                  className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3 py-2.5 text-[13px] text-[#2D1A10] focus:border-[#9E6D43] focus:outline-none"
+                  className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3 py-2.5 text-[13px] text-[#2D1A10] disabled:opacity-55 focus:border-[#9E6D43] focus:outline-none"
                 />
               </div>
             </div>
@@ -207,27 +222,102 @@ export const SchedulesPanel = memo(function SchedulesPanel({
             </label>
             <textarea
               rows={3}
+              disabled={!isAuthenticated}
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
-              className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
+              className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13.5px] text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-55 focus:border-[#9E6D43] focus:outline-none"
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <input
-              type="text"
-              value={testUsername}
-              onChange={(e) => setTestUsername(e.target.value)}
-              placeholder="Optional site username / email"
-              className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
-            />
-            <input
-              type="password"
-              value={testPassword}
-              onChange={(e) => setTestPassword(e.target.value)}
-              placeholder="Optional site password"
-              className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
-            />
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-[#5B3B25]">
+                Optional Supplier / Website Logins
+              </span>
+              {siteAccounts.length < 5 && (
+                <button
+                  type="button"
+                  disabled={!isAuthenticated}
+                  onClick={() =>
+                    setSiteAccounts((prev) => [
+                      ...prev,
+                      { site: "", username: "", password: "" },
+                    ])
+                  }
+                  className="wp-btn-cream inline-flex items-center gap-1 rounded-full border border-[#DFC9AF] bg-[#FDFBF8] px-3 py-1 text-[11.5px] font-semibold text-[#4A2B18] disabled:opacity-45 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Site Login</span>
+                </button>
+              )}
+            </div>
+
+            {siteAccounts.map((acct, idx) => (
+              <div
+                key={idx}
+                className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 items-center"
+              >
+                <input
+                  type="text"
+                  disabled={!isAuthenticated}
+                  value={acct.site}
+                  onChange={(e) =>
+                    setSiteAccounts((prev) =>
+                      prev.map((row, i) =>
+                        i === idx ? { ...row, site: e.target.value } : row
+                      )
+                    )
+                  }
+                  placeholder={`Supplier ${idx + 1} name / URL (optional)`}
+                  className="sm:col-span-4 rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-55 focus:border-[#9E6D43] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  disabled={!isAuthenticated}
+                  value={acct.username}
+                  onChange={(e) =>
+                    setSiteAccounts((prev) =>
+                      prev.map((row, i) =>
+                        i === idx ? { ...row, username: e.target.value } : row
+                      )
+                    )
+                  }
+                  placeholder="Optional site username / email"
+                  className="sm:col-span-4 rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-55 focus:border-[#9E6D43] focus:outline-none"
+                />
+                <div className="sm:col-span-4 flex items-center gap-2">
+                  <input
+                    type="password"
+                    disabled={!isAuthenticated}
+                    value={acct.password}
+                    onChange={(e) =>
+                      setSiteAccounts((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, password: e.target.value } : row
+                        )
+                      )
+                    }
+                    placeholder="Optional site password"
+                    className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-55 focus:border-[#9E6D43] focus:outline-none"
+                  />
+                  {siteAccounts.length > 1 && (
+                    <button
+                      type="button"
+                      disabled={!isAuthenticated}
+                      onClick={() =>
+                        setSiteAccounts((prev) =>
+                          prev.filter((_, i) => i !== idx)
+                        )
+                      }
+                      aria-label="Remove site login"
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E8B3AC] bg-[#FBE5E2] text-[#9A2F26] hover:bg-[#F6D3CD] disabled:opacity-45 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
 
           {feedback && (
@@ -240,8 +330,8 @@ export const SchedulesPanel = memo(function SchedulesPanel({
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={isSaving}
-              className="wp-btn-brown inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-5 py-2.5 text-[13px] font-bold text-[#FDFBF8] shadow-sm disabled:opacity-60 cursor-pointer"
+              disabled={!isAuthenticated || isSaving}
+              className="wp-btn-brown inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-5 py-2.5 text-[13px] font-bold text-[#FDFBF8] shadow-sm disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               {isSaving ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -323,9 +413,9 @@ export const SchedulesPanel = memo(function SchedulesPanel({
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      disabled={isBusy}
+                      disabled={!isAuthenticated || isBusy}
                       onClick={() => void handleRunNow(job.id)}
-                      className="wp-btn-brown inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-4 py-2 text-[12px] font-semibold text-[#FDFBF8] shadow-sm disabled:opacity-50 cursor-pointer"
+                      className="wp-btn-brown inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-4 py-2 text-[12px] font-semibold text-[#FDFBF8] shadow-sm disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                     >
                       {isBusy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -337,8 +427,9 @@ export const SchedulesPanel = memo(function SchedulesPanel({
 
                     <button
                       type="button"
+                      disabled={!isAuthenticated}
                       onClick={() => void onToggleJob(job.id, !job.enabled)}
-                      className="wp-btn-cream inline-flex items-center gap-1.5 rounded-full border border-[#DFC9AF] bg-[#FBF6F0] px-3.5 py-2 text-[12px] font-semibold text-[#4A2B18] cursor-pointer"
+                      className="wp-btn-cream inline-flex items-center gap-1.5 rounded-full border border-[#DFC9AF] bg-[#FBF6F0] px-3.5 py-2 text-[12px] font-semibold text-[#4A2B18] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                     >
                       {job.enabled ? (
                         <>
@@ -355,9 +446,10 @@ export const SchedulesPanel = memo(function SchedulesPanel({
 
                     <button
                       type="button"
+                      disabled={!isAuthenticated}
                       onClick={() => void onDeleteJob(job.id)}
                       aria-label={`Delete ${job.name}`}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E8B3AC] bg-[#FBE5E2] text-[#9A2F26] hover:bg-[#F6D3CD] transition-colors cursor-pointer"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E8B3AC] bg-[#FBE5E2] text-[#9A2F26] hover:bg-[#F6D3CD] transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>

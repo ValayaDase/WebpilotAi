@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireAuth } from "../middleware/authMiddleware.js";
 import {
   analyzeTaskInstruction,
   automateBrowserTask,
@@ -25,6 +26,10 @@ import {
 
 const router = Router();
 
+router.get("/:id/preview-snapshot", getTaskPreviewSnapshot);
+
+router.use(requireAuth);
+
 router.post("/", createTask);
 router.get("/", getTasks);
 router.post("/understand", analyzeTaskInstruction);
@@ -45,6 +50,5 @@ router.post("/:id/pause", pauseTaskById);
 router.post("/:id/resume", resumeTaskById);
 router.post("/:id/stop", stopTaskById);
 router.post("/:id/preview-token", issueTaskPreviewToken);
-router.get("/:id/preview-snapshot", getTaskPreviewSnapshot);
 
 export default router;

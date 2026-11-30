@@ -12,6 +12,8 @@ import {
   BellRing,
   TrendingUp,
   Layers,
+  Lock,
+  LogIn,
 } from "lucide-react";
 import { ScheduledJob, Task } from "@/types/task";
 import {
@@ -27,6 +29,8 @@ import { WebPilotLogo } from "./WebPilotLogo";
 interface DashboardAnalyticsProps {
   tasks: Task[];
   schedules: ScheduledJob[];
+  isAuthenticated?: boolean;
+  onOpenLogin?: () => void;
   onCreateTask: () => void;
   onGoToTasks: () => void;
   onGoToSchedules: () => void;
@@ -68,6 +72,8 @@ const getServerTodayKey = () => "";
 export default function DashboardAnalytics({
   tasks,
   schedules,
+  isAuthenticated = true,
+  onOpenLogin,
   onCreateTask,
   onGoToTasks,
   onGoToSchedules,
@@ -293,8 +299,10 @@ export default function DashboardAnalytics({
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <button
               type="button"
+              disabled={!isAuthenticated}
               onClick={onCreateTask}
-              className="group inline-flex items-center gap-2.5 rounded-full bg-gradient-to-r from-[#FDFBF8] to-[#F3E4D2] px-6 py-3.5 text-[14px] font-bold text-[#3A2215] shadow-xl shadow-[#1C0F08]/35 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-2xl active:scale-98 cursor-pointer"
+              title={isAuthenticated ? "Create Task" : "Sign in to create tasks"}
+              className="group inline-flex items-center gap-2.5 rounded-full bg-gradient-to-r from-[#FDFBF8] to-[#F3E4D2] px-6 py-3.5 text-[14px] font-bold text-[#3A2215] shadow-xl shadow-[#1C0F08]/35 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-2xl active:scale-98 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:translate-y-0 cursor-pointer"
             >
               <PlusCircle className="h-5 w-5 text-[#7A4728] transition-transform duration-300 group-hover:rotate-90" />
               Create Task
@@ -303,8 +311,10 @@ export default function DashboardAnalytics({
 
             <button
               type="button"
+              disabled={!isAuthenticated}
               onClick={onGoToSchedules}
-              className="inline-flex items-center gap-2 rounded-full bg-[#4A2B18] border border-[#C88E5B]/55 px-5 py-3.5 text-[13.5px] font-semibold text-[#FAF0E4] hover:bg-[#5E3823] transition-colors cursor-pointer"
+              title={isAuthenticated ? "Weekly Jobs" : "Sign in to manage weekly jobs"}
+              className="inline-flex items-center gap-2 rounded-full bg-[#4A2B18] border border-[#C88E5B]/55 px-5 py-3.5 text-[13.5px] font-semibold text-[#FAF0E4] hover:bg-[#5E3823] transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               <CalendarClock className="h-4 w-4 text-[#F3C89A]" />
               Weekly Jobs
@@ -312,6 +322,36 @@ export default function DashboardAnalytics({
           </div>
         </div>
       </section>
+
+      {!isAuthenticated && (
+        <section className="wp-animate-enter rounded-3xl border border-[#DFB989] bg-gradient-to-r from-[#FBE9D4] to-[#F4D9B8] p-5 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#6B3E23] text-[#FDFBF8]">
+                <Lock className="h-5 w-5" />
+              </span>
+              <div>
+                <p className="text-[14.5px] font-bold text-[#2D1A10]">
+                  Sign in to access your workspace
+                </p>
+                <p className="mt-0.5 text-[13px] text-[#6B4E3B]">
+                  All buttons stay locked until you sign in. Your tasks, live browser sessions, and weekly jobs are saved privately to your account.
+                </p>
+              </div>
+            </div>
+            {onOpenLogin && (
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="wp-btn-brown inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-5 py-2.5 text-[13px] font-bold text-[#FDFBF8] shadow-sm shrink-0 cursor-pointer"
+              >
+                <LogIn className="h-4 w-4" />
+                <span>Login / Sign Up</span>
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Pending Approval Alert Strip if user action is needed */}
       {stats.waitingCount > 0 && (
@@ -652,8 +692,9 @@ export default function DashboardAnalytics({
             </div>
             <button
               type="button"
+              disabled={!isAuthenticated}
               onClick={onGoToTasks}
-              className="wp-btn-cream inline-flex items-center gap-1.5 rounded-full border border-[#DFC9AF] bg-[#FBF6F0] px-4 py-2 text-[12.5px] font-semibold text-[#4A2B18] cursor-pointer"
+              className="wp-btn-cream inline-flex items-center gap-1.5 rounded-full border border-[#DFC9AF] bg-[#FBF6F0] px-4 py-2 text-[12.5px] font-semibold text-[#4A2B18] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               Open Tasks
               <ArrowRight className="h-3.5 w-3.5" />
@@ -710,8 +751,9 @@ export default function DashboardAnalytics({
             </div>
             <button
               type="button"
+              disabled={!isAuthenticated}
               onClick={onGoToSchedules}
-              className="wp-btn-cream inline-flex items-center gap-1.5 rounded-full border border-[#DFC9AF] bg-[#FBF6F0] px-4 py-2 text-[12.5px] font-semibold text-[#4A2B18] cursor-pointer"
+              className="wp-btn-cream inline-flex items-center gap-1.5 rounded-full border border-[#DFC9AF] bg-[#FBF6F0] px-4 py-2 text-[12.5px] font-semibold text-[#4A2B18] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               Manage
               <ArrowRight className="h-3.5 w-3.5" />

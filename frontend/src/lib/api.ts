@@ -1,6 +1,8 @@
 import type {
   ApiErrorResponse,
   ApprovalPayload,
+  AuthResponse,
+  AuthUser,
   CreateSchedulePayload,
   CreateScheduleResponse,
   CreateTaskPayload,
@@ -22,6 +24,35 @@ const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
 ).replace(/\/+$/, "");
 
+const AUTH_TOKEN_KEY = "webpilot_auth_token";
+
+export function getStoredAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAuthToken(token: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(AUTH_TOKEN_KEY, token);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearStoredAuthToken(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export class ApiError extends Error {
   status: number;
 
@@ -37,6 +68,7 @@ async function apiRequest<T>(
   options?: RequestInit
 ): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
+  const token = getStoredAuthToken();
 
   let response: Response;
   try {
@@ -44,6 +76,7 @@ async function apiRequest<T>(
       ...options,
       headers: {
         "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...options?.headers,
       },
     });
@@ -62,6 +95,9 @@ async function apiRequest<T>(
   }
 
   if (!response.ok) {
+    if (response.status === 401 && !endpoint.startsWith("/api/auth/")) {
+      clearStoredAuthToken();
+    }
     const errorMessage =
       data &&
       typeof data === "object" &&
@@ -77,6 +113,42 @@ async function apiRequest<T>(
   }
 
   return data as T;
+}
+
+export async function registerUser(payload: {
+  name: string;
+  email: string;
+  password: string;
+}): Promise<AuthResponse> {
+  const res = await apiRequest<AuthResponse>("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  setStoredAuthToken(res.token);
+  return res;
+}
+
+export async function loginUser(payload: {
+  email: string;
+  password: string;
+}): Promise<AuthResponse> {
+  const res = await apiRequest<AuthResponse>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  setStoredAuthToken(res.token);
+  return res;
+}
+
+export function fetchCurrentUser(): Promise<{ success: boolean; user: AuthUser }> {
+  return apiRequest<{ success: boolean; user: AuthUser }>("/api/auth/me", {
+    method: "GET",
+    cache: "no-store",
+  });
+}
+
+export function logoutUser(): void {
+  clearStoredAuthToken();
 }
 
 export function checkBackendHealth(): Promise<HealthResponse> {

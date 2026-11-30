@@ -45,6 +45,17 @@ export function sanitizePreferencesForPrompt(preferences = {}) {
         : "Not provided",
     };
   }
+  if (Array.isArray(safe.testAccounts)) {
+    safe.testAccounts = safe.testAccounts
+      .filter((acct) => acct && typeof acct === "object")
+      .map((acct, index) => ({
+        site: acct.site || `Site ${index + 1}`,
+        username: acct.username || "",
+        passwordHint: acct.password
+          ? `Available in secret placeholder "{{TEST_PASSWORD_${index + 1}}}"`
+          : "Not provided",
+      }));
+  }
   return safe;
 }
 
@@ -153,7 +164,9 @@ export function assessActionRisk(decision, taskContext = {}, observation = {}) {
   const args = decision.actionArgs ?? {};
   const preferences = taskContext.preferences ?? {};
   const hasTestAccount = Boolean(
-    preferences.allowTestAccountLogin || preferences.testAccount
+    preferences.allowTestAccountLogin ||
+      preferences.testAccount ||
+      (Array.isArray(preferences.testAccounts) && preferences.testAccounts.length > 0)
   );
 
   // Filling input fields prepares the form; we pause BEFORE clicking submit/checkout.

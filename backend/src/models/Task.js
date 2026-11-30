@@ -29,6 +29,11 @@ const taskSchema = new mongoose.Schema(
       unique: true,
       index: true,
     },
+    userId: {
+      type: String,
+      default: null,
+      index: true,
+    },
     instruction: {
       type: String,
       required: true,
@@ -78,19 +83,36 @@ const taskSchema = new mongoose.Schema(
 );
 
 taskSchema.index({ status: 1, createdAt: -1 });
+taskSchema.index({ userId: 1, createdAt: -1 });
+
+function maskPreferencesCredentials(preferences = {}) {
+  const safePrefs = { ...(preferences ?? {}) };
+  if (safePrefs.testAccount && typeof safePrefs.testAccount === "object") {
+    safePrefs.testAccount = {
+      ...safePrefs.testAccount,
+      password: safePrefs.testAccount.password ? "***" : "",
+    };
+  }
+  if (Array.isArray(safePrefs.testAccounts)) {
+    safePrefs.testAccounts = safePrefs.testAccounts.map((acct) =>
+      acct && typeof acct === "object"
+        ? {
+            ...acct,
+            password: acct.password ? "***" : "",
+          }
+        : acct
+    );
+  }
+  return safePrefs;
+}
 
 taskSchema.set("toJSON", {
   transform(_doc, ret) {
-    const safePrefs = { ...(ret.preferences ?? {}) };
-    if (safePrefs.testAccount && typeof safePrefs.testAccount === "object") {
-      safePrefs.testAccount = {
-        ...safePrefs.testAccount,
-        password: safePrefs.testAccount.password ? "***" : "",
-      };
-    }
+    const safePrefs = maskPreferencesCredentials(ret.preferences);
 
     return {
       id: ret.taskId,
+      userId: ret.userId ?? null,
       instruction: ret.instruction,
       status: ret.status,
       preferences: safePrefs,
@@ -108,13 +130,7 @@ taskSchema.set("toJSON", {
 });
 
 export function toTaskSummaryJson(taskObj) {
-  const safePrefs = { ...(taskObj.preferences ?? {}) };
-  if (safePrefs.testAccount && typeof safePrefs.testAccount === "object") {
-    safePrefs.testAccount = {
-      ...safePrefs.testAccount,
-      password: safePrefs.testAccount.password ? "***" : "",
-    };
-  }
+  const safePrefs = maskPreferencesCredentials(taskObj.preferences);
 
   const rawLogs = Array.isArray(taskObj.logs) ? taskObj.logs : [];
   const rawResult = taskObj.result ?? null;
@@ -122,6 +138,7 @@ export function toTaskSummaryJson(taskObj) {
 
   return {
     id: taskObj.id ?? taskObj.taskId,
+    userId: taskObj.userId ?? null,
     instruction: taskObj.instruction,
     status: taskObj.status,
     preferences: safePrefs,

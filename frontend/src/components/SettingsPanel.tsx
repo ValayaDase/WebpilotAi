@@ -6,6 +6,7 @@ import type { SystemHealthState } from "./Header";
 
 interface SettingsPanelProps {
   healthState: SystemHealthState;
+  isAuthenticated?: boolean;
   autoOpenPreview: boolean;
   onToggleAutoOpenPreview: (next: boolean) => void;
   defaultHeadless: boolean;
@@ -16,6 +17,7 @@ interface SettingsPanelProps {
 
 export const SettingsPanel = memo(function SettingsPanel({
   healthState,
+  isAuthenticated = true,
   autoOpenPreview,
   onToggleAutoOpenPreview,
   defaultHeadless,
@@ -56,9 +58,10 @@ export const SettingsPanel = memo(function SettingsPanel({
             </div>
             <input
               type="checkbox"
+              disabled={!isAuthenticated}
               checked={autoOpenPreview}
               onChange={(e) => onToggleAutoOpenPreview(e.target.checked)}
-              className="mt-1 h-4.5 w-4.5 accent-[#6B3E23] cursor-pointer"
+              className="mt-1 h-4.5 w-4.5 accent-[#6B3E23] disabled:opacity-45 cursor-pointer"
             />
           </label>
 
@@ -73,9 +76,10 @@ export const SettingsPanel = memo(function SettingsPanel({
             </div>
             <input
               type="checkbox"
+              disabled={!isAuthenticated}
               checked={defaultHeadless}
               onChange={(e) => onToggleDefaultHeadless(e.target.checked)}
-              className="mt-1 h-4.5 w-4.5 accent-[#6B3E23] cursor-pointer"
+              className="mt-1 h-4.5 w-4.5 accent-[#6B3E23] disabled:opacity-45 cursor-pointer"
             />
           </label>
         </div>

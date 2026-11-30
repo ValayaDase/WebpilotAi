@@ -52,12 +52,15 @@ export function computeNextRunAt({
   return next;
 }
 
-export async function listScheduledJobs() {
+export async function listScheduledJobs(userId = null) {
   if (isDatabaseConnected()) {
-    const docs = await ScheduledJob.find().sort({ createdAt: -1 }).exec();
+    const filter = userId ? { userId } : {};
+    const docs = await ScheduledJob.find(filter).sort({ createdAt: -1 }).exec();
     return docs.map((doc) => doc.toJSON());
   }
-  return [...inMemoryJobs];
+  return userId
+    ? inMemoryJobs.filter((item) => item.userId === userId)
+    : [...inMemoryJobs];
 }
 
 export async function createScheduledJob(payload) {
@@ -65,11 +68,13 @@ export async function createScheduledJob(payload) {
   const frequency = payload.frequency || "weekly";
   const dayOfWeek = payload.dayOfWeek ?? 1;
   const timeOfDay = payload.timeOfDay || "09:00";
+  const userId = payload.userId ?? null;
   const nextRunAt = computeNextRunAt({ frequency, dayOfWeek, timeOfDay });
 
   if (isDatabaseConnected()) {
     const created = await ScheduledJob.create({
       jobId,
+      userId,
       name: payload.name.trim(),
       instruction: payload.instruction.trim(),
       preferences: payload.preferences ?? {},
@@ -85,6 +90,7 @@ export async function createScheduledJob(payload) {
 
   const job = {
     id: jobId,
+    userId,
     name: payload.name.trim(),
     instruction: payload.instruction.trim(),
     preferences: payload.preferences ?? {},
@@ -102,9 +108,10 @@ export async function createScheduledJob(payload) {
   return job;
 }
 
-export async function updateScheduledJob(jobId, updates) {
+export async function updateScheduledJob(jobId, updates, userId = null) {
   if (isDatabaseConnected()) {
-    const doc = await ScheduledJob.findOne({ jobId }).exec();
+    const filter = userId ? { jobId, userId } : { jobId };
+    const doc = await ScheduledJob.findOne(filter).exec();
     if (!doc) return null;
 
     if (typeof updates.enabled === "boolean") {
@@ -117,19 +124,24 @@ export async function updateScheduledJob(jobId, updates) {
     return doc.toJSON();
   }
 
-  const job = inMemoryJobs.find((item) => item.id === jobId);
+  const job = inMemoryJobs.find(
+    (item) => item.id === jobId && (!userId || item.userId === userId)
+  );
   if (!job) return null;
   if (typeof updates.enabled === "boolean") job.enabled = updates.enabled;
   if (typeof updates.headless === "boolean") job.headless = updates.headless;
   return job;
 }
 
-export async function deleteScheduledJob(jobId) {
+export async function deleteScheduledJob(jobId, userId = null) {
   if (isDatabaseConnected()) {
-    const res = await ScheduledJob.deleteOne({ jobId }).exec();
+    const filter = userId ? { jobId, userId } : { jobId };
+    const res = await ScheduledJob.deleteOne(filter).exec();
     return res.deletedCount > 0;
   }
-  const index = inMemoryJobs.findIndex((item) => item.id === jobId);
+  const index = inMemoryJobs.findIndex(
+    (item) => item.id === jobId && (!userId || item.userId === userId)
+  );
   if (index === -1) return false;
   inMemoryJobs.splice(index, 1);
   return true;
@@ -138,7 +150,10 @@ export async function deleteScheduledJob(jobId) {
 /**
  * Fires a scheduled job: creates a Task record and executes it via Agent Orchestrator.
  */
-export async function triggerScheduledJob(jobId, { wait = false } = {}) {
+export async function triggerScheduledJob(
+  jobId,
+  { wait = false, userId = null } = {}
+) {
   if (activeRunningJobs.has(jobId)) {
     const err = new Error("This scheduled job is already running.");
     err.status = 409;
@@ -149,11 +164,15 @@ export async function triggerScheduledJob(jobId, { wait = false } = {}) {
   let jobData = null;
 
   if (isDatabaseConnected()) {
-    jobDoc = await ScheduledJob.findOne({ jobId }).exec();
+    const filter = userId ? { jobId, userId } : { jobId };
+    jobDoc = await ScheduledJob.findOne(filter).exec();
     if (!jobDoc) return null;
     jobData = jobDoc.toObject();
   } else {
-    jobData = inMemoryJobs.find((item) => item.id === jobId) ?? null;
+    jobData =
+      inMemoryJobs.find(
+        (item) => item.id === jobId && (!userId || item.userId === userId)
+      ) ?? null;
     if (!jobData) return null;
   }
 
@@ -169,6 +188,7 @@ export async function triggerScheduledJob(jobId, { wait = false } = {}) {
   if (isDatabaseConnected() && jobDoc) {
     const taskDoc = await Task.create({
       taskId,
+      userId: jobDoc.userId ?? userId ?? null,
       instruction: jobDoc.instruction,
       status: "pending",
       preferences: jobDoc.preferences ?? {},
@@ -189,6 +209,7 @@ export async function triggerScheduledJob(jobId, { wait = false } = {}) {
       status,
       understanding,
       plan,
+      progress,
       result,
       pendingApproval,
       error,
@@ -197,8 +218,18 @@ export async function triggerScheduledJob(jobId, { wait = false } = {}) {
       if (status !== undefined) taskDoc.status = status;
       if (understanding !== undefined) taskDoc.understanding = understanding;
       if (plan !== undefined) taskDoc.plan = plan;
-      if (result !== undefined) taskDoc.result = result;
-      if (pendingApproval !== undefined) taskDoc.pendingApproval = pendingApproval;
+      if (progress !== undefined) {
+        taskDoc.progress = progress;
+        taskDoc.markModified("progress");
+      }
+      if (result !== undefined) {
+        taskDoc.result = result;
+        taskDoc.markModified("result");
+      }
+      if (pendingApproval !== undefined) {
+        taskDoc.pendingApproval = pendingApproval;
+        taskDoc.markModified("pendingApproval");
+      }
       if (error !== undefined) taskDoc.error = error;
       if (logMessage) {
         taskDoc.logs.push({ message: logMessage, timestamp: new Date() });
@@ -213,7 +244,7 @@ export async function triggerScheduledJob(jobId, { wait = false } = {}) {
         return await executeTaskWithBrowser(
           { ...taskDoc.toJSON(), preferences: jobDoc.preferences ?? {} },
           persistUpdate,
-          { headless: Boolean(jobDoc.headless), maxCycles: 15 }
+          { headless: Boolean(jobDoc.headless), maxCycles: 26 }
         );
       } finally {
         activeRunningJobs.delete(jobId);
@@ -232,13 +263,14 @@ export async function triggerScheduledJob(jobId, { wait = false } = {}) {
     return { job: jobDoc.toJSON(), task: taskDoc.toJSON() };
   }
 
-  // In-memory fallback
+  // In-memory fallback (still executes task via browser when triggered)
   jobData.lastRunAt = now.toISOString();
   jobData.nextRunAt = nextRunAt.toISOString();
   jobData.lastTaskId = taskId;
 
   const taskRecord = {
     id: taskId,
+    userId: jobData.userId ?? userId ?? null,
     instruction: jobData.instruction,
     status: "pending",
     preferences: jobData.preferences ?? {},
@@ -250,6 +282,50 @@ export async function triggerScheduledJob(jobId, { wait = false } = {}) {
     ],
     createdAt: now.toISOString(),
   };
+
+  const persistMemUpdate = async ({
+    status,
+    understanding,
+    plan,
+    progress,
+    result,
+    pendingApproval,
+    error,
+    logMessage,
+  }) => {
+    if (status !== undefined) taskRecord.status = status;
+    if (understanding !== undefined) taskRecord.understanding = understanding;
+    if (plan !== undefined) taskRecord.plan = plan;
+    if (progress !== undefined) taskRecord.progress = progress;
+    if (result !== undefined) taskRecord.result = result;
+    if (pendingApproval !== undefined) taskRecord.pendingApproval = pendingApproval;
+    if (error !== undefined) taskRecord.error = error;
+    if (logMessage) {
+      taskRecord.logs.push({ message: logMessage, timestamp: new Date().toISOString() });
+    }
+    return { ...taskRecord };
+  };
+
+  const memRunPromise = (async () => {
+    activeRunningJobs.add(jobId);
+    try {
+      return await executeTaskWithBrowser(taskRecord, persistMemUpdate, {
+        headless: Boolean(jobData.headless),
+        maxCycles: 26,
+      });
+    } finally {
+      activeRunningJobs.delete(jobId);
+    }
+  })();
+
+  if (wait) {
+    const completedTask = await memRunPromise;
+    return { job: jobData, task: completedTask };
+  }
+
+  memRunPromise.catch((err) => {
+    console.error(`[Scheduler] In-memory job ${jobId} failed:`, err.message);
+  });
 
   return { job: jobData, task: taskRecord };
 }

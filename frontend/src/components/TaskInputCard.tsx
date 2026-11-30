@@ -17,13 +17,16 @@ import {
   Loader2,
   Mic,
   MicOff,
+  Plus,
   Send,
   Sparkles,
+  Trash2,
   UserRound,
 } from "lucide-react";
 import { interpretVoiceInput } from "@/lib/api";
 import type {
   CreateTaskPayload,
+  SiteTestAccount,
   UserProfileConfig,
   VoiceInputMetadata,
 } from "@/types/task";
@@ -79,6 +82,7 @@ type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
 interface TaskInputCardProps {
   onSubmitTask: (payload: CreateTaskPayload) => Promise<void>;
   focusTrigger?: number;
+  isAuthenticated?: boolean;
 }
 
 interface FeedbackState {
@@ -144,12 +148,14 @@ function formatVoiceError(err: unknown): string {
 export const TaskInputCard = memo(function TaskInputCard({
   onSubmitTask,
   focusTrigger = 0,
+  isAuthenticated = true,
 }: TaskInputCardProps) {
   const [instruction, setInstruction] = useState("");
   const [maxResults, setMaxResults] = useState<number>(10);
   const [showTestAccount, setShowTestAccount] = useState(false);
-  const [testUsername, setTestUsername] = useState("");
-  const [testPassword, setTestPassword] = useState("");
+  const [siteAccounts, setSiteAccounts] = useState<SiteTestAccount[]>([
+    { site: "", username: "", password: "" },
+  ]);
   const [showUserProfile, setShowUserProfile] = useState(false);
   const [profileFullName, setProfileFullName] = useState("");
   const [profileEmail, setProfileEmail] = useState("");
@@ -508,8 +514,14 @@ export const TaskInputCard = memo(function TaskInputCard({
         }
       }
 
-      const hasAccount =
-        testUsername.trim().length > 0 || testPassword.length > 0;
+      const validAccounts = siteAccounts
+        .map((acct) => ({
+          site: acct.site.trim(),
+          username: acct.username.trim(),
+          password: acct.password,
+        }))
+        .filter((acct) => acct.username.length > 0 || acct.password.length > 0);
+      const hasAccount = validAccounts.length > 0;
 
       const userProfile: UserProfileConfig = {};
       if (profileFullName.trim()) userProfile.fullName = profileFullName.trim();
@@ -537,9 +549,10 @@ export const TaskInputCard = memo(function TaskInputCard({
             ? {
                 allowTestAccountLogin: true,
                 testAccount: {
-                  username: testUsername.trim(),
-                  password: testPassword,
+                  username: validAccounts[0].username,
+                  password: validAccounts[0].password,
                 },
+                testAccounts: validAccounts,
               }
             : {}),
         },
@@ -548,8 +561,7 @@ export const TaskInputCard = memo(function TaskInputCard({
       setVoiceMeta(null);
       setVoiceStatus("idle");
       setVoiceError(null);
-      setTestUsername("");
-      setTestPassword("");
+      setSiteAccounts([{ site: "", username: "", password: "" }]);
       setShowTestAccount(false);
       setFeedback({
         type: "success",
@@ -623,13 +635,18 @@ export const TaskInputCard = memo(function TaskInputCard({
           <textarea
             ref={textareaRef}
             rows={4}
+            disabled={!isAuthenticated}
             value={instruction}
             onChange={(e) => {
               setInstruction(e.target.value);
               if (feedback) setFeedback(null);
             }}
-            placeholder="Example: Compare laptop prices across 3 stores and add the best one to my cart, then stop before checkout so I can review..."
-            className="w-full resize-y bg-transparent text-[14.5px] leading-relaxed text-[#2D1A10] placeholder:text-[#9D826D] focus:outline-none"
+            placeholder={
+              isAuthenticated
+                ? "Example: Compare laptop prices across 3 stores and add the best one to my cart, then stop before checkout so I can review..."
+                : "Sign in above to start asking WebPilot to browse and fill forms..."
+            }
+            className="w-full resize-y bg-transparent text-[14.5px] leading-relaxed text-[#2D1A10] placeholder:text-[#9D826D] disabled:opacity-60 focus:outline-none"
           />
 
           {/* Voice Interim / Interpreted Pill */}
@@ -673,8 +690,8 @@ export const TaskInputCard = memo(function TaskInputCard({
               <button
                 type="button"
                 onClick={toggleVoiceCapture}
-                disabled={isInterpreting || isSubmitting}
-                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-semibold transition-all cursor-pointer ${
+                disabled={!isAuthenticated || isInterpreting || isSubmitting}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-semibold transition-all disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
                   isListening
                     ? "bg-[#C84336] text-[#FDFBF8] shadow-sm"
                     : "bg-[#EFE2D0] text-[#4A2B18] border border-[#DFC9AF] hover:bg-[#E7D4BC]"
@@ -699,9 +716,10 @@ export const TaskInputCard = memo(function TaskInputCard({
                 </label>
                 <select
                   id="max-results-select"
+                  disabled={!isAuthenticated}
                   value={maxResults}
                   onChange={(e) => setMaxResults(Number(e.target.value))}
-                  className="bg-transparent font-bold text-[#2D1A10] focus:outline-none cursor-pointer"
+                  className="bg-transparent font-bold text-[#2D1A10] focus:outline-none disabled:opacity-50 cursor-pointer"
                 >
                   <option value={5}>5 results</option>
                   <option value={10}>10 results</option>
@@ -713,8 +731,8 @@ export const TaskInputCard = memo(function TaskInputCard({
 
             <button
               type="submit"
-              disabled={isSubmitting || isInterpreting}
-              className="wp-btn-brown inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-6 py-2.5 text-[13.5px] font-bold text-[#FDFBF8] shadow-sm disabled:opacity-60 cursor-pointer"
+              disabled={!isAuthenticated || isSubmitting || isInterpreting}
+              className="wp-btn-brown inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#7B492A] to-[#58321C] px-6 py-2.5 text-[13.5px] font-bold text-[#FDFBF8] shadow-sm disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               {isSubmitting ? (
                 <>
@@ -735,8 +753,9 @@ export const TaskInputCard = memo(function TaskInputCard({
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
+            disabled={!isAuthenticated}
             onClick={() => setShowUserProfile((v) => !v)}
-            className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-[12.5px] font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-[12.5px] font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
               showUserProfile
                 ? "bg-[#6B3E23] text-[#FDFBF8] border-[#6B3E23]"
                 : "bg-[#F6EDE1] text-[#5B3B25] border-[#E3D0B8] hover:bg-[#ECDCC7]"
@@ -752,8 +771,9 @@ export const TaskInputCard = memo(function TaskInputCard({
 
           <button
             type="button"
+            disabled={!isAuthenticated}
             onClick={() => setShowTestAccount((v) => !v)}
-            className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-[12.5px] font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-[12.5px] font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
               showTestAccount
                 ? "bg-[#6B3E23] text-[#FDFBF8] border-[#6B3E23]"
                 : "bg-[#F6EDE1] text-[#5B3B25] border-[#E3D0B8] hover:bg-[#ECDCC7]"
@@ -762,8 +782,8 @@ export const TaskInputCard = memo(function TaskInputCard({
             <KeyRound className="h-3.5 w-3.5" />
             <span>
               {showTestAccount
-                ? "Hide Website Login"
-                : "Add Website Login (Optional)"}
+                ? "Hide Website Logins"
+                : "Add Website Logins (Optional)"}
             </span>
           </button>
         </div>
@@ -827,33 +847,100 @@ export const TaskInputCard = memo(function TaskInputCard({
           </div>
         )}
 
-        {/* Collapsible Optional Website Login */}
+        {/* Collapsible Optional Website Logins (1 or multiple supplier sites) */}
         {showTestAccount && (
           <div className="rounded-3xl bg-[#F8EFE3] border border-[#E6D4BF] p-4 sm:p-5 space-y-3">
-            <div>
-              <p className="text-[13.5px] font-bold text-[#2D1A10]">
-                Test account login
-              </p>
-              <p className="text-[12px] text-[#7A5C47]">
-                If the site requires signing in, WebPilot can sign in with this
-                account.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[13.5px] font-bold text-[#2D1A10]">
+                  Test account logins (1 or multiple supplier sites)
+                </p>
+                <p className="text-[12px] text-[#7A5C47]">
+                  Add one shared login or separate logins for each supplier website.
+                </p>
+              </div>
+              {siteAccounts.length < 5 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSiteAccounts((prev) => [
+                      ...prev,
+                      { site: "", username: "", password: "" },
+                    ])
+                  }
+                  className="wp-btn-cream inline-flex items-center gap-1 rounded-full border border-[#DFC9AF] bg-[#FDFBF8] px-3 py-1.5 text-[11.5px] font-semibold text-[#4A2B18] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Site Login</span>
+                </button>
+              )}
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <input
-                type="text"
-                value={testUsername}
-                onChange={(e) => setTestUsername(e.target.value)}
-                placeholder="Username or email"
-                className="rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
-              />
-              <input
-                type="password"
-                value={testPassword}
-                onChange={(e) => setTestPassword(e.target.value)}
-                placeholder="Password"
-                className="rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
-              />
+
+            <div className="space-y-2.5">
+              {siteAccounts.map((acct, idx) => (
+                <div
+                  key={idx}
+                  className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 items-center"
+                >
+                  <input
+                    type="text"
+                    value={acct.site}
+                    onChange={(e) =>
+                      setSiteAccounts((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, site: e.target.value } : row
+                        )
+                      )
+                    }
+                    placeholder={`Site ${idx + 1} name or URL (optional)`}
+                    className="sm:col-span-4 rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={acct.username}
+                    onChange={(e) =>
+                      setSiteAccounts((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, username: e.target.value } : row
+                        )
+                      )
+                    }
+                    placeholder="Username or email"
+                    className="sm:col-span-4 rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
+                  />
+                  <div className="sm:col-span-4 flex items-center gap-2">
+                    <input
+                      type="password"
+                      value={acct.password}
+                      onChange={(e) =>
+                        setSiteAccounts((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? { ...row, password: e.target.value }
+                              : row
+                          )
+                        )
+                      }
+                      placeholder="Password"
+                      className="w-full rounded-2xl border border-[#DFCBB3] bg-[#FDFBF8] px-3.5 py-2.5 text-[13px] text-[#2D1A10] placeholder:text-[#9D826D] focus:border-[#9E6D43] focus:outline-none"
+                    />
+                    {siteAccounts.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSiteAccounts((prev) =>
+                            prev.filter((_, i) => i !== idx)
+                          )
+                        }
+                        aria-label="Remove site login"
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E8B3AC] bg-[#FBE5E2] text-[#9A2F26] hover:bg-[#F6D3CD] cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -886,8 +973,9 @@ export const TaskInputCard = memo(function TaskInputCard({
               <button
                 key={suggestion}
                 type="button"
+                disabled={!isAuthenticated}
                 onClick={() => handleSuggestionClick(suggestion)}
-                className="group flex items-start justify-between gap-2 rounded-2xl border border-[#E7D5C0] bg-[#FAF3EA] px-3.5 py-2.5 text-left text-[12px] leading-snug text-[#4A2B18] transition-all hover:border-[#C89B6E] hover:bg-[#F3E6D6] cursor-pointer"
+                className="group flex items-start justify-between gap-2 rounded-2xl border border-[#E7D5C0] bg-[#FAF3EA] px-3.5 py-2.5 text-left text-[12px] leading-snug text-[#4A2B18] transition-all hover:border-[#C89B6E] hover:bg-[#F3E6D6] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
               >
                 <span className="line-clamp-2">{suggestion}</span>
                 <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9E6D43] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />

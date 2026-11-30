@@ -190,6 +190,8 @@ Rules:
   * DO NOT return decisionType: "complete" after checking only 1 website unless alternative sources were verified inaccessible.
   * Whenever search results appear, open specific item/listing/product detail pages to inspect exact direct URLs, variants, prices, specifications, ratings, availability, delivery/timelines, and seller/organization info rather than guessing from search snippets.
   * NEVER initiate checkout, purchase, or order placement on shopping/comparison requests unless user explicitly asked and HITL approves.
+  * When the user asks to fill a cart on the best option and stop at checkout for approval: use "browser_click" / "browser_select_option" / "browser_fill_form" to add the best item to the cart, then emit "browser_click" on the Checkout/Proceed button with requiresApproval: true so it pauses cleanly for the user right before completing checkout.
+  * When multiple supplier logins are provided in preferences.testAccounts or testAccount, use each site's matching username and "{{TEST_PASSWORD_1}}" / "{{TEST_PASSWORD_2}}" / "{{TEST_PASSWORD}}" placeholder cleanly to sign in on that site before comparing or filling carts.
 - APPLICATIONS & FORM FILLING:
   * CRITICAL: When requiresApplicationOrForm is true (user wants to apply, register, book, or fill a form after approval), DO NOT return decisionType: "complete" right after listing options! Once candidate opportunities are observed, return decisionType: "request_user_input" with userPromptType: "select_option", candidateOptions (including exact observed URLs), and missingFields (for essential applicant fields missing from User Preferences userProfile).
   * Once an option is selected and the application/registration/booking form is open, inspect required fields. If ANY essential fields are missing from userProfile/instruction, return decisionType: "request_user_input" with userPromptType: "provide_details" and exact missingFields. NEVER invent personal info, contact numbers, emails, resumes, or experience.
@@ -208,6 +210,13 @@ function collectSecrets(preferences = {}) {
   if (testAccount && typeof testAccount === "object") {
     if (typeof testAccount.password === "string" && testAccount.password) {
       secrets.push(testAccount.password);
+    }
+  }
+  if (Array.isArray(preferences?.testAccounts)) {
+    for (const acct of preferences.testAccounts) {
+      if (acct && typeof acct.password === "string" && acct.password) {
+        secrets.push(acct.password);
+      }
     }
   }
   return secrets;
@@ -482,24 +491,42 @@ Decide the single next action, request_user_input (if waiting for choice or miss
   return data;
 }
 
-function resolveSecretPlaceholders(value, testAccount) {
-  const password =
-    testAccount && typeof testAccount === "object"
-      ? testAccount.password ?? ""
+function resolveSecretPlaceholders(value, preferences = {}) {
+  const singlePassword =
+    preferences?.testAccount && typeof preferences.testAccount === "object"
+      ? preferences.testAccount.password ?? ""
       : "";
-  if (!password) {
-    return value;
-  }
+  const multiAccounts = Array.isArray(preferences?.testAccounts)
+    ? preferences.testAccounts
+    : [];
+  const fallbackPassword =
+    singlePassword ||
+    (multiAccounts[0] && typeof multiAccounts[0].password === "string"
+      ? multiAccounts[0].password
+      : "");
+
   if (typeof value === "string") {
-    return value.replaceAll("{{TEST_PASSWORD}}", password);
+    let resolved = value;
+    if (fallbackPassword) {
+      resolved = resolved.replaceAll("{{TEST_PASSWORD}}", fallbackPassword);
+    }
+    multiAccounts.forEach((acct, idx) => {
+      if (acct && typeof acct.password === "string" && acct.password) {
+        resolved = resolved.replaceAll(
+          `{{TEST_PASSWORD_${idx + 1}}}`,
+          acct.password
+        );
+      }
+    });
+    return resolved;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => resolveSecretPlaceholders(item, testAccount));
+    return value.map((item) => resolveSecretPlaceholders(item, preferences));
   }
   if (value && typeof value === "object") {
     const out = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = resolveSecretPlaceholders(v, testAccount);
+      out[k] = resolveSecretPlaceholders(v, preferences);
     }
     return out;
   }
@@ -547,7 +574,7 @@ async function executeBrowserAction(mcpClient, decision, taskContext = {}) {
 
   const resolvedArgs = resolveSecretPlaceholders(
     cleanArgs,
-    taskContext.preferences?.testAccount
+    taskContext.preferences ?? {}
   );
 
   const toolResult = await mcpClient.callTool(toolName, resolvedArgs);
@@ -823,7 +850,9 @@ export async function runObserveDecideActVerifyLoop(taskContext, options = {}) {
   const secrets = collectSecrets(taskContext.preferences ?? {});
   const hasTestAccount = Boolean(
     taskContext.preferences?.allowTestAccountLogin ||
-      taskContext.preferences?.testAccount
+      taskContext.preferences?.testAccount ||
+      (Array.isArray(taskContext.preferences?.testAccounts) &&
+        taskContext.preferences.testAccounts.length > 0)
   );
   let approvedActionRemaining = options.approvedAction ?? null;
   const approvedReason = options.approvedReason ?? "";

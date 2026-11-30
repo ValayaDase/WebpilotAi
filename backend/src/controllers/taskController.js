@@ -38,12 +38,17 @@ const inMemoryTasks = [];
 const activeExecutionPromises = new Map();
 const activeControlOps = new Set();
 
-async function fetchTaskRecord(id) {
+async function fetchTaskRecord(id, userId = null) {
   if (isDatabaseConnected()) {
-    const doc = await Task.findOne({ taskId: id }).exec();
+    const filter = userId ? { taskId: id, userId } : { taskId: id };
+    const doc = await Task.findOne(filter).exec();
     return doc ? doc.toJSON() : null;
   }
-  return inMemoryTasks.find((item) => item.id === id) ?? null;
+  return (
+    inMemoryTasks.find(
+      (item) => item.id === id && (!userId || item.userId === userId)
+    ) ?? null
+  );
 }
 
 function trackExecutionPromise(id, promise) {
@@ -101,6 +106,7 @@ export async function createTask(req, res, next) {
     if (isDatabaseConnected()) {
       const created = await Task.create({
         taskId,
+        userId: req.user.id,
         instruction: trimmedInstruction,
         status: "pending",
         preferences: normalizedPreferences,
@@ -115,6 +121,7 @@ export async function createTask(req, res, next) {
 
     const task = {
       id: taskId,
+      userId: req.user.id,
       instruction: trimmedInstruction,
       status: "pending",
       preferences: normalizedPreferences,
@@ -152,7 +159,7 @@ export async function getTasks(req, res, next) {
     let totalCount = 0;
 
     if (isDatabaseConnected()) {
-      const mongoFilter = {};
+      const mongoFilter = { userId: req.user.id };
       if (statusFilter && statusFilter !== "all") {
         if (statusFilter === "active") {
           mongoFilter.status = {
@@ -200,7 +207,7 @@ export async function getTasks(req, res, next) {
         totalCount = tasksList.length;
       }
     } else {
-      let filtered = [...inMemoryTasks];
+      let filtered = inMemoryTasks.filter((t) => t.userId === req.user.id);
       if (statusFilter && statusFilter !== "all") {
         filtered =
           statusFilter === "active"
@@ -330,7 +337,7 @@ export async function getTaskById(req, res, next) {
     const { id } = req.params;
 
     if (isDatabaseConnected()) {
-      const doc = await Task.findOne({ taskId: id }).exec();
+      const doc = await Task.findOne({ taskId: id, userId: req.user.id }).exec();
       if (!doc) {
         return res.status(404).json({
           success: false,
@@ -344,7 +351,9 @@ export async function getTaskById(req, res, next) {
       });
     }
 
-    const task = inMemoryTasks.find((item) => item.id === id);
+    const task = inMemoryTasks.find(
+      (item) => item.id === id && item.userId === req.user.id
+    );
     if (!task) {
       return res.status(404).json({
         success: false,
@@ -361,9 +370,10 @@ export async function getTaskById(req, res, next) {
   }
 }
 
-async function runWithTaskPersistence(id, runner) {
+async function runWithTaskPersistence(id, runner, userId = null) {
   if (isDatabaseConnected()) {
-    const doc = await Task.findOne({ taskId: id }).exec();
+    const filter = userId ? { taskId: id, userId } : { taskId: id };
+    const doc = await Task.findOne(filter).exec();
     if (!doc) {
       return null;
     }
@@ -419,7 +429,9 @@ async function runWithTaskPersistence(id, runner) {
     );
   }
 
-  const task = inMemoryTasks.find((item) => item.id === id);
+  const task = inMemoryTasks.find(
+    (item) => item.id === id && (!userId || item.userId === userId)
+  );
   if (!task) {
     return null;
   }
@@ -466,7 +478,8 @@ export async function orchestrateTaskById(req, res, next) {
   try {
     const updatedTask = await runWithTaskPersistence(
       req.params.id,
-      (task, persistUpdate) => orchestrateTask(task, persistUpdate)
+      (task, persistUpdate) => orchestrateTask(task, persistUpdate),
+      req.user.id
     );
 
     if (!updatedTask) {
@@ -502,7 +515,7 @@ export async function executeTaskById(req, res, next) {
       });
     }
 
-    const existing = await fetchTaskRecord(id);
+    const existing = await fetchTaskRecord(id, req.user.id);
     if (!existing) {
       return res.status(404).json({
         success: false,
@@ -525,10 +538,13 @@ export async function executeTaskById(req, res, next) {
       });
     }
 
-    const execPromise = runWithTaskPersistence(id, (task, persistUpdate) =>
-      executeTaskWithBrowser(task, persistUpdate, {
-        headless: Boolean(headless),
-      })
+    const execPromise = runWithTaskPersistence(
+      id,
+      (task, persistUpdate) =>
+        executeTaskWithBrowser(task, persistUpdate, {
+          headless: Boolean(headless),
+        }),
+      req.user.id
     );
     const trackedPromise = trackExecutionPromise(id, execPromise);
 
@@ -854,7 +870,7 @@ export async function resolveTaskApprovalById(req, res, next) {
           message: "Task execution is already in progress.",
         });
       }
-      const existing = await fetchTaskRecord(id);
+      const existing = await fetchTaskRecord(id, req.user.id);
       if (!existing) {
         return res.status(404).json({
           success: false,
@@ -872,18 +888,21 @@ export async function resolveTaskApprovalById(req, res, next) {
         });
       }
 
-      const execPromise = runWithTaskPersistence(id, (task, persistUpdate) =>
-        resolveTaskApproval(
-          task,
-          {
-            approved: true,
-            comment: typeof comment === "string" ? comment : "",
-            selectedOption: cleanSelectedOption,
-            providedFields: cleanProvidedFields,
-          },
-          persistUpdate,
-          { headless: Boolean(headless) }
-        )
+      const execPromise = runWithTaskPersistence(
+        id,
+        (task, persistUpdate) =>
+          resolveTaskApproval(
+            task,
+            {
+              approved: true,
+              comment: typeof comment === "string" ? comment : "",
+              selectedOption: cleanSelectedOption,
+              providedFields: cleanProvidedFields,
+            },
+            persistUpdate,
+            { headless: Boolean(headless) }
+          ),
+        req.user.id
       );
       trackExecutionPromise(id, execPromise).catch((err) => {
         console.error(`[Async Approval Error] ${id}:`, err?.message || err);
@@ -901,18 +920,21 @@ export async function resolveTaskApprovalById(req, res, next) {
       });
     }
 
-    const execPromise = runWithTaskPersistence(id, (task, persistUpdate) =>
-      resolveTaskApproval(
-        task,
-        {
-          approved,
-          comment: typeof comment === "string" ? comment : "",
-          selectedOption: cleanSelectedOption,
-          providedFields: cleanProvidedFields,
-        },
-        persistUpdate,
-        { headless: Boolean(headless) }
-      )
+    const execPromise = runWithTaskPersistence(
+      id,
+      (task, persistUpdate) =>
+        resolveTaskApproval(
+          task,
+          {
+            approved,
+            comment: typeof comment === "string" ? comment : "",
+            selectedOption: cleanSelectedOption,
+            providedFields: cleanProvidedFields,
+          },
+          persistUpdate,
+          { headless: Boolean(headless) }
+        ),
+      req.user.id
     );
     const updatedTask = approved
       ? await trackExecutionPromise(id, execPromise)
@@ -941,12 +963,15 @@ export async function resolveTaskApprovalById(req, res, next) {
  * GET /api/tasks/pending-approvals
  * Returns tasks saved in "pending_form_approval" status for reminders and review.
  */
-export async function getPendingApprovals(_req, res, next) {
+export async function getPendingApprovals(req, res, next) {
   try {
     const statuses = ["pending_form_approval", "awaiting_approval"];
 
     if (isDatabaseConnected()) {
-      const docs = await Task.find({ status: { $in: statuses } })
+      const docs = await Task.find({
+        userId: req.user.id,
+        status: { $in: statuses },
+      })
         .sort({ updatedAt: -1 })
         .exec();
       const tasks = docs.map((doc) => doc.toJSON());
@@ -958,7 +983,9 @@ export async function getPendingApprovals(_req, res, next) {
       });
     }
 
-    const tasks = inMemoryTasks.filter((item) => statuses.includes(item.status));
+    const tasks = inMemoryTasks.filter(
+      (item) => item.userId === req.user.id && statuses.includes(item.status)
+    );
     return res.status(200).json({
       success: true,
       count: tasks.length,
@@ -969,12 +996,15 @@ export async function getPendingApprovals(_req, res, next) {
   }
 }
 
-async function doesTaskExist(id) {
+async function doesTaskExist(id, userId = null) {
   if (isDatabaseConnected()) {
-    const exists = await Task.exists({ taskId: id });
+    const filter = userId ? { taskId: id, userId } : { taskId: id };
+    const exists = await Task.exists(filter);
     return Boolean(exists);
   }
-  return inMemoryTasks.some((item) => item.id === id);
+  return inMemoryTasks.some(
+    (item) => item.id === id && (!userId || item.userId === userId)
+  );
 }
 
 /**
@@ -993,7 +1023,7 @@ export async function issueTaskPreviewToken(req, res, next) {
     }
 
     const { id } = req.params;
-    if (!(await doesTaskExist(id))) {
+    if (!(await doesTaskExist(id, req.user.id))) {
       return res.status(404).json({
         success: false,
         message: "Task not found.",
@@ -1098,7 +1128,7 @@ export async function pauseTaskById(req, res, next) {
 
   activeControlOps.add(id);
   try {
-    const existing = await fetchTaskRecord(id);
+    const existing = await fetchTaskRecord(id, req.user.id);
     if (!existing) {
       return res.status(404).json({
         success: false,
@@ -1146,7 +1176,7 @@ export async function pauseTaskById(req, res, next) {
       new Promise((resolve) => setTimeout(resolve, 2500)),
     ]);
 
-    const latest = await fetchTaskRecord(id);
+    const latest = await fetchTaskRecord(id, req.user.id);
     const isNowPaused = latest?.status === "paused";
     return res.status(isNowPaused ? 200 : 202).json({
       success: true,
@@ -1183,7 +1213,7 @@ export async function resumeTaskById(req, res, next) {
   try {
     const { headless = false, async: runAsync = false } = req.body ?? {};
     runAsyncMode = Boolean(runAsync);
-    const existing = await fetchTaskRecord(id);
+    const existing = await fetchTaskRecord(id, req.user.id);
     existingRecord = existing;
     if (!existing) {
       return res.status(404).json({
@@ -1203,10 +1233,13 @@ export async function resumeTaskById(req, res, next) {
       });
     }
 
-    const resumePromise = runWithTaskPersistence(id, (task, persistUpdate) =>
-      resumePausedTask(task, persistUpdate, {
-        headless: Boolean(headless),
-      })
+    const resumePromise = runWithTaskPersistence(
+      id,
+      (task, persistUpdate) =>
+        resumePausedTask(task, persistUpdate, {
+          headless: Boolean(headless),
+        }),
+      req.user.id
     );
     trackedPromise = trackExecutionPromise(id, resumePromise);
   } catch (error) {
@@ -1258,7 +1291,7 @@ export async function stopTaskById(req, res, next) {
 
   activeControlOps.add(id);
   try {
-    const existing = await fetchTaskRecord(id);
+    const existing = await fetchTaskRecord(id, req.user.id);
     if (!existing) {
       return res.status(404).json({
         success: false,
@@ -1285,7 +1318,7 @@ export async function stopTaskById(req, res, next) {
         activePromise.catch(() => {}),
         new Promise((resolve) => setTimeout(resolve, 2000)),
       ]);
-      const latest = await fetchTaskRecord(id);
+      const latest = await fetchTaskRecord(id, req.user.id);
       const isStopped = latest?.status === "stopped";
       return res.status(isStopped ? 200 : 202).json({
         success: true,
@@ -1300,12 +1333,15 @@ export async function stopTaskById(req, res, next) {
     await closePausedBrowserSession(id, "stopped");
     await finalizePreviewSession(id, { finalStatus: "stopped" });
 
-    const stoppedTask = await runWithTaskPersistence(id, async (_task, persistUpdate) =>
-      persistUpdate({
-        status: "stopped",
-        error: null,
-        logMessage: "Task stopped by user.",
-      })
+    const stoppedTask = await runWithTaskPersistence(
+      id,
+      async (_task, persistUpdate) =>
+        persistUpdate({
+          status: "stopped",
+          error: null,
+          logMessage: "Task stopped by user.",
+        }),
+      req.user.id
     );
 
     return res.status(200).json({

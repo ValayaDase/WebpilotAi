@@ -24,6 +24,7 @@ export type NavItemId =
 interface SidebarProps {
   activeNav: NavItemId;
   onSelectNav: (id: NavItemId) => void;
+  isAuthenticated?: boolean;
   isMobileOpen: boolean;
   onCloseMobile: () => void;
   isCollapsed: boolean;
@@ -73,6 +74,7 @@ export const NAV_ITEMS: Array<{
 export function Sidebar({
   activeNav,
   onSelectNav,
+  isAuthenticated = true,
   isMobileOpen,
   onCloseMobile,
   isCollapsed,
@@ -132,6 +134,7 @@ export function Sidebar({
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeNav === item.id;
+            const isLocked = !isAuthenticated && item.id !== "dashboard";
             const showTaskCount = item.id === "tasks" && activeCount > 0;
             const showApprovalDot =
               item.id === "tasks" && pendingApprovalCount > 0;
@@ -140,8 +143,16 @@ export function Sidebar({
               <button
                 key={item.id}
                 type="button"
-                title={isCollapsed ? item.label : undefined}
+                disabled={isLocked}
+                title={
+                  isLocked
+                    ? "Sign in to access this section"
+                    : isCollapsed
+                      ? item.label
+                      : undefined
+                }
                 onClick={() => {
+                  if (isLocked) return;
                   onSelectNav(item.id);
                   onCloseMobile();
                 }}
@@ -149,10 +160,12 @@ export function Sidebar({
                   isCollapsed
                     ? "justify-center px-2 py-3"
                     : "justify-between px-3.5 py-3"
-                } rounded-2xl text-left transition-all duration-200 cursor-pointer ${
-                  isActive
-                    ? "bg-gradient-to-r from-[#C88E5B] to-[#A66E3E] text-[#FDFBF8] shadow-md shadow-[#1D0F07]/40"
-                    : "text-[#EAD4BE] hover:bg-[#573420] hover:text-[#FDFBF8]"
+                } rounded-2xl text-left transition-all duration-200 ${
+                  isLocked
+                    ? "opacity-45 cursor-not-allowed text-[#C9A888]"
+                    : isActive
+                      ? "bg-gradient-to-r from-[#C88E5B] to-[#A66E3E] text-[#FDFBF8] shadow-md shadow-[#1D0F07]/40 cursor-pointer"
+                      : "text-[#EAD4BE] hover:bg-[#573420] hover:text-[#FDFBF8] cursor-pointer"
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">

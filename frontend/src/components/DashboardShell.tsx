@@ -10,12 +10,16 @@ import {
 } from "react";
 import {
   checkBackendHealth,
+  clearStoredAuthToken,
   createSchedule,
   deleteSchedule,
   executeTask,
+  fetchCurrentUser,
   fetchSchedules,
   fetchTaskById,
   fetchTasks,
+  getStoredAuthToken,
+  logoutUser,
   pauseTask,
   resumeTask,
   runScheduleNow,
@@ -26,6 +30,7 @@ import {
 } from "@/lib/api";
 import type {
   AppNotification,
+  AuthUser,
   CandidateOption,
   CreateSchedulePayload,
   CreateTaskPayload,
@@ -35,6 +40,7 @@ import type {
   TaskStatus,
 } from "@/types/task";
 import { ActiveTaskSection } from "./ActiveTaskSection";
+import { AuthModal } from "./AuthModal";
 import DashboardAnalytics from "./DashboardAnalytics";
 import { Header, type SystemHealthState } from "./Header";
 import { NotificationToastStack } from "./NotificationCenter";
@@ -158,15 +164,17 @@ function writeLocalBoolPref(key: string, next: boolean) {
 const MAX_VISIBLE_TOASTS = 3;
 
 export function DashboardShell() {
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [activeNav, setActiveNav] = useState<NavItemId>("dashboard");
   const [focusTaskInputCount, setFocusTaskInputCount] = useState(0);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [healthState, setHealthState] = useState<SystemHealthState>("checking");
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [isLoadingTasks, setIsLoadingTasks] = useState(true);
+  const [isLoadingTasks, setIsLoadingTasks] = useState(false);
   const [schedules, setSchedules] = useState<ScheduledJob[]>([]);
-  const [isLoadingSchedules, setIsLoadingSchedules] = useState(true);
+  const [isLoadingSchedules, setIsLoadingSchedules] = useState(false);
 
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [dismissedBannerId, setDismissedBannerId] = useState<string | null>(
@@ -455,12 +463,11 @@ export function DashboardShell() {
     let isCancelled = false;
 
     async function initializeDashboard() {
-      const [healthResult, tasksResult, schedulesResult] =
-        await Promise.allSettled([
-          checkBackendHealth(),
-          fetchTasks({ view: "summary", limit: 60 }),
-          fetchSchedules(),
-        ]);
+      const hasToken = Boolean(getStoredAuthToken());
+      const [healthResult, meResult] = await Promise.allSettled([
+        checkBackendHealth(),
+        hasToken ? fetchCurrentUser() : Promise.resolve(null),
+      ]);
 
       if (isCancelled) return;
 
@@ -473,6 +480,25 @@ export function DashboardShell() {
       } else {
         setHealthState("offline");
       }
+
+      if (meResult.status === "fulfilled" && meResult.value?.user) {
+        setCurrentUser(meResult.value.user);
+      } else {
+        if (hasToken) {
+          clearStoredAuthToken();
+        }
+        setCurrentUser(null);
+        return;
+      }
+
+      setIsLoadingTasks(true);
+      setIsLoadingSchedules(true);
+      const [tasksResult, schedulesResult] = await Promise.allSettled([
+        fetchTasks({ view: "summary", limit: 60 }),
+        fetchSchedules(),
+      ]);
+
+      if (isCancelled) return;
 
       if (tasksResult.status === "fulfilled") {
         const loadedTasks = tasksResult.value.tasks;
@@ -502,6 +528,52 @@ export function DashboardShell() {
       isCancelled = true;
     };
   }, [processTaskList]);
+
+  const handleAuthSuccess = useCallback(
+    async (user: AuthUser) => {
+      setCurrentUser(user);
+      setIsLoadingTasks(true);
+      setIsLoadingSchedules(true);
+      try {
+        const [tasksResult, schedulesResult] = await Promise.allSettled([
+          fetchTasks({ view: "summary", limit: 60 }),
+          fetchSchedules(),
+        ]);
+        if (tasksResult.status === "fulfilled") {
+          const loadedTasks = tasksResult.value.tasks;
+          processTaskList(loadedTasks, { isInitial: true });
+          const liveTask = loadedTasks.find(
+            (t) =>
+              t.status === "running" ||
+              t.status === "planning" ||
+              t.status === "paused" ||
+              APPROVAL_TASK_STATUSES.has(t.status)
+          );
+          setActiveTaskId(liveTask ? liveTask.id : null);
+        }
+        if (schedulesResult.status === "fulfilled") {
+          setSchedules(schedulesResult.value.jobs);
+        }
+      } finally {
+        setIsLoadingTasks(false);
+        setIsLoadingSchedules(false);
+      }
+    },
+    [processTaskList]
+  );
+
+  const handleLogout = useCallback(() => {
+    logoutUser();
+    setCurrentUser(null);
+    setTasks([]);
+    tasksRef.current = [];
+    setSchedules([]);
+    setActiveTaskId(null);
+    setDetailsModal(null);
+    setNotifications([]);
+    setToasts([]);
+    setActiveNav("dashboard");
+  }, []);
 
   const activeTask = useMemo(() => {
     if (activeTaskId) {
@@ -534,7 +606,7 @@ export function DashboardShell() {
 
   // Tier 1 Fast Poll: Poll ONLY the single active task at 1.35s for real-time progress & items
   useEffect(() => {
-    if (!activeTask || !isActiveTaskRunning) {
+    if (!currentUser || !activeTask || !isActiveTaskRunning) {
       return undefined;
     }
     const targetId = activeTask.id;
@@ -556,11 +628,11 @@ export function DashboardShell() {
     }, 1350);
 
     return () => clearInterval(timer);
-  }, [activeTask, isActiveTaskRunning, upsertTaskAndNotify]);
+  }, [currentUser, activeTask, isActiveTaskRunning, upsertTaskAndNotify]);
 
   // Tier 2 Lightweight List Sync: Poll summary list infrequently when background tasks run
   useEffect(() => {
-    if (!anyBackgroundRunning) {
+    if (!currentUser || !anyBackgroundRunning) {
       return undefined;
     }
     const timer = setInterval(() => {
@@ -575,7 +647,7 @@ export function DashboardShell() {
     }, 7000);
 
     return () => clearInterval(timer);
-  }, [anyBackgroundRunning, processTaskList]);
+  }, [currentUser, anyBackgroundRunning, processTaskList]);
 
   // Unified Submit & Run handler — creates task AND starts execution immediately
   const handleTaskSubmitAndRun = useCallback(
@@ -968,10 +1040,16 @@ export function DashboardShell() {
     () => tasks.filter((item) => ACTIVE_TASK_STATUSES.has(item.status)).length,
     [tasks]
   );
+  const isAuthenticated = Boolean(currentUser);
+
   const handleCreateTaskRedirect = useCallback(() => {
+    if (!isAuthenticated) {
+      setIsAuthModalOpen(true);
+      return;
+    }
     setActiveNav("tasks");
     setFocusTaskInputCount((count) => count + 1);
-  }, []);
+  }, [isAuthenticated]);
 
   const modalTask = useMemo(
     () =>
@@ -985,7 +1063,14 @@ export function DashboardShell() {
     <div className="relative flex min-h-screen bg-[#FAF4EC] text-[#2D1A10]">
       <Sidebar
         activeNav={activeNav}
-        onSelectNav={setActiveNav}
+        onSelectNav={(nav) => {
+          if (!isAuthenticated && nav !== "dashboard") {
+            setIsAuthModalOpen(true);
+            return;
+          }
+          setActiveNav(nav);
+        }}
+        isAuthenticated={isAuthenticated}
         isMobileOpen={isMobileMenuOpen}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
         isCollapsed={isSidebarCollapsed}
@@ -998,10 +1083,17 @@ export function DashboardShell() {
         <Header
           title={activeNavItem.label}
           healthState={healthState}
+          currentUser={currentUser}
+          onOpenLogin={() => setIsAuthModalOpen(true)}
+          onLogout={handleLogout}
           pendingApprovalCount={pendingApprovalTasks.length}
           showCreateButton={activeNav !== "tasks"}
           onQuickCreateTask={handleCreateTaskRedirect}
           onReviewApprovals={() => {
+            if (!isAuthenticated) {
+              setIsAuthModalOpen(true);
+              return;
+            }
             if (pendingApprovalTasks[0]) {
               handleOpenDetails(pendingApprovalTasks[0].id, "approval");
             } else {
@@ -1013,7 +1105,13 @@ export function DashboardShell() {
           onClearNotifications={handleClearNotifications}
           onSelectNotification={handleSelectNotification}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
-          onOpenSettings={() => setActiveNav("settings")}
+          onOpenSettings={() => {
+            if (!isAuthenticated) {
+              setIsAuthModalOpen(true);
+              return;
+            }
+            setActiveNav("settings");
+          }}
         />
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-6 px-4 py-5 sm:px-6 sm:py-6">
@@ -1021,6 +1119,8 @@ export function DashboardShell() {
             <DashboardAnalytics
               tasks={tasks}
               schedules={schedules}
+              isAuthenticated={isAuthenticated}
+              onOpenLogin={() => setIsAuthModalOpen(true)}
               onCreateTask={handleCreateTaskRedirect}
               onGoToTasks={() => setActiveNav("tasks")}
               onGoToSchedules={() => setActiveNav("scheduled-tasks")}
@@ -1032,6 +1132,7 @@ export function DashboardShell() {
           {activeNav === "tasks" && (
             <div className="space-y-6">
               <TaskInputCard
+                isAuthenticated={isAuthenticated}
                 focusTrigger={focusTaskInputCount}
                 onSubmitTask={handleTaskSubmitAndRun}
               />
@@ -1058,6 +1159,7 @@ export function DashboardShell() {
                 title="All Tasks"
                 tasks={tasks}
                 isLoading={isLoadingTasks}
+                isAuthenticated={isAuthenticated}
                 activeTaskId={activeTask?.id ?? null}
                 busyControlTaskId={busyControlTaskId}
                 onRefresh={() => void loadTasksSummary()}
@@ -1074,6 +1176,7 @@ export function DashboardShell() {
             <SchedulesPanel
               jobs={schedules}
               isLoading={isLoadingSchedules}
+              isAuthenticated={isAuthenticated}
               onCreateJob={handleCreateSchedule}
               onRunNow={handleRunScheduleNow}
               onToggleJob={handleToggleSchedule}
@@ -1105,6 +1208,7 @@ export function DashboardShell() {
                 title="Past Runs & Logs"
                 tasks={tasks}
                 isLoading={isLoadingTasks}
+                isAuthenticated={isAuthenticated}
                 activeTaskId={activeTask?.id ?? null}
                 busyControlTaskId={busyControlTaskId}
                 onRefresh={() => void loadTasksSummary()}
@@ -1120,6 +1224,7 @@ export function DashboardShell() {
           {activeNav === "settings" && (
             <SettingsPanel
               healthState={healthState}
+              isAuthenticated={isAuthenticated}
               autoOpenPreview={autoOpenPreview}
               onToggleAutoOpenPreview={handleToggleAutoOpenPreview}
               defaultHeadless={defaultHeadless}
@@ -1130,6 +1235,12 @@ export function DashboardShell() {
           )}
         </main>
       </div>
+
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        onAuthSuccess={(user) => void handleAuthSuccess(user)}
+      />
 
       {modalTask && (
         <TaskDetailsView

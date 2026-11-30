@@ -15,6 +15,24 @@ export interface TestAccountConfig {
   password: string;
 }
 
+export interface SiteTestAccount extends TestAccountConfig {
+  site: string;
+}
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  createdAt?: string;
+}
+
+export interface AuthResponse {
+  success: boolean;
+  message: string;
+  token: string;
+  user: AuthUser;
+}
+
 export interface UserProfileConfig {
   fullName?: string;
   email?: string;
@@ -58,6 +76,7 @@ export interface TaskPreferences {
   maxResults?: number;
   allowTestAccountLogin?: boolean;
   testAccount?: TestAccountConfig;
+  testAccounts?: SiteTestAccount[];
   userProfile?: UserProfileConfig;
   voiceInput?: VoiceInputMetadata;
   englishInstruction?: string;
@@ -67,6 +86,7 @@ export interface TaskPreferences {
     | number
     | boolean
     | TestAccountConfig
+    | SiteTestAccount[]
     | UserProfileConfig
     | VoiceInputMetadata
     | CandidateOption

@@ -10,6 +10,11 @@ const scheduledJobSchema = new mongoose.Schema(
       unique: true,
       index: true,
     },
+    userId: {
+      type: String,
+      default: null,
+      index: true,
+    },
     name: {
       type: String,
       required: true,
@@ -65,6 +70,8 @@ const scheduledJobSchema = new mongoose.Schema(
   }
 );
 
+scheduledJobSchema.index({ userId: 1, createdAt: -1 });
+
 scheduledJobSchema.set("toJSON", {
   transform(_doc, ret) {
     const safePrefs = { ...(ret.preferences ?? {}) };
@@ -74,9 +81,20 @@ scheduledJobSchema.set("toJSON", {
         password: safePrefs.testAccount.password ? "***" : "",
       };
     }
+    if (Array.isArray(safePrefs.testAccounts)) {
+      safePrefs.testAccounts = safePrefs.testAccounts.map((acct) =>
+        acct && typeof acct === "object"
+          ? {
+              ...acct,
+              password: acct.password ? "***" : "",
+            }
+          : acct
+      );
+    }
 
     return {
       id: ret.jobId,
+      userId: ret.userId ?? null,
       name: ret.name,
       instruction: ret.instruction,
       preferences: safePrefs,
