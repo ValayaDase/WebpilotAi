@@ -46,7 +46,13 @@ async function getResearchBrowser() {
     sharedBrowserPromise = chromium
       .launch({
         headless: true,
-        args: ["--disable-dev-shm-usage", "--no-first-run"],
+        args: [
+          "--disable-dev-shm-usage",
+          "--no-first-run",
+          ...(process.platform === "linux"
+            ? ["--no-sandbox", "--disable-setuid-sandbox"]
+            : []),
+        ],
       })
       .then((browser) => {
         sharedBrowserRef = browser;

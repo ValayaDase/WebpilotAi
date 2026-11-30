@@ -32,7 +32,10 @@ function allocateFreeLocalPort() {
  * @param {{ headless?: boolean, enableCdp?: boolean, viewport?: { width: number, height: number } }} [options]
  */
 export async function createPlaywrightMcpClient(options = {}) {
-  const headless = Boolean(options.headless ?? false);
+  const hasGraphicalDisplay =
+    process.platform !== "linux" ||
+    Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+  const headless = Boolean(options.headless ?? false) || !hasGraphicalDisplay;
   const enableCdp = Boolean(options.enableCdp ?? false);
   const viewport = options.viewport ?? { width: 1280, height: 800 };
 
@@ -55,19 +58,26 @@ export async function createPlaywrightMcpClient(options = {}) {
     `webpilot-playwright-mcp-${cdpPort ?? "nocdp"}-${Date.now()}.json`
   );
 
+  const launchArgs = [
+    "--disable-dev-shm-usage",
+    "--no-first-run",
+    ...(process.platform === "linux"
+      ? ["--no-sandbox", "--disable-setuid-sandbox"]
+      : []),
+    ...(enableCdp && cdpPort
+      ? [
+          `--remote-debugging-port=${cdpPort}`,
+          "--remote-debugging-address=127.0.0.1",
+        ]
+      : []),
+  ];
+
   const mcpConfig = {
     browser: {
       browserName: "chromium",
       launchOptions: {
         headless,
-        ...(enableCdp && cdpPort
-          ? {
-              args: [
-                `--remote-debugging-port=${cdpPort}`,
-                "--remote-debugging-address=127.0.0.1",
-              ],
-            }
-          : {}),
+        args: launchArgs,
       },
       contextOptions: {
         viewport,
