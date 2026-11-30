@@ -97,8 +97,16 @@ async function apiRequest<T>(
   }
 
   if (!response.ok) {
-    if (response.status === 401 && !endpoint.startsWith("/api/auth/")) {
+    const isPreviewSnapshotEndpoint = endpoint.includes("/preview-snapshot");
+    if (
+      response.status === 401 &&
+      !endpoint.startsWith("/api/auth/") &&
+      !isPreviewSnapshotEndpoint
+    ) {
       clearStoredAuthToken();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("webpilot-auth-expired"));
+      }
     }
     const errorMessage =
       data &&

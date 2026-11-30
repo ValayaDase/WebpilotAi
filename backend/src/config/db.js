@@ -5,7 +5,11 @@ import mongoose from "mongoose";
  * Skips connection gracefully in local foundation mode when credentials are absent.
  */
 export async function connectDB() {
-  const mongoUri = process.env.MONGODB_URI?.trim();
+  const rawUri = process.env.MONGODB_URI?.trim() ?? "";
+  const mongoUri = rawUri
+    .replace(/^MONGODB_URI\s*=\s*/i, "")
+    .replace(/^["']|["']$/g, "")
+    .trim();
 
   if (!mongoUri) {
     console.log(
@@ -16,7 +20,7 @@ export async function connectDB() {
 
   try {
     await mongoose.connect(mongoUri, {
-      serverSelectionTimeoutMS: 5000,
+      serverSelectionTimeoutMS: 15000,
     });
     console.log(`[DB] Connected to MongoDB (${mongoose.connection.host})`);
     return true;

@@ -1,7 +1,7 @@
 import { chromium } from "playwright";
 
-const MAX_CONCURRENCY = 3;
-const DEFAULT_NAV_TIMEOUT_MS = 8500;
+const MAX_CONCURRENCY = process.env.RENDER ? 2 : 3;
+const DEFAULT_NAV_TIMEOUT_MS = process.env.RENDER ? 14000 : 8500;
 const IDLE_BROWSER_CLOSE_MS = 120_000;
 
 const BLOCKED_RESOURCE_TYPES = new Set(["image", "media", "font"]);

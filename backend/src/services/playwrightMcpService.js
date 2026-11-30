@@ -61,8 +61,18 @@ export async function createPlaywrightMcpClient(options = {}) {
   const launchArgs = [
     "--disable-dev-shm-usage",
     "--no-first-run",
+    "--disable-gpu",
+    "--disable-extensions",
+    "--disable-background-networking",
+    "--mute-audio",
+    "--disable-features=TranslateUI",
     ...(process.platform === "linux"
-      ? ["--no-sandbox", "--disable-setuid-sandbox"]
+      ? [
+          "--no-sandbox",
+          "--disable-setuid-sandbox",
+          "--no-zygote",
+          "--renderer-process-limit=2",
+        ]
       : []),
     ...(enableCdp && cdpPort
       ? [
@@ -71,6 +81,10 @@ export async function createPlaywrightMcpClient(options = {}) {
         ]
       : []),
   ];
+
+  const isLowPowerLinux =
+    process.platform === "linux" &&
+    (Boolean(process.env.RENDER) || !hasGraphicalDisplay);
 
   const mcpConfig = {
     browser: {
@@ -84,10 +98,10 @@ export async function createPlaywrightMcpClient(options = {}) {
       },
     },
     timeouts: {
-      action: 6000,
-      navigation: 15000,
-      expect: 4000,
-      settle: 180,
+      action: isLowPowerLinux ? 9000 : 6000,
+      navigation: isLowPowerLinux ? 28000 : 15000,
+      expect: isLowPowerLinux ? 6000 : 4000,
+      settle: isLowPowerLinux ? 250 : 180,
     },
     imageResponses: "omit",
     snapshot: {

@@ -598,6 +598,16 @@ export function DashboardShell() {
     setActiveNav("dashboard");
   }, []);
 
+  useEffect(() => {
+    const onAuthExpired = () => {
+      handleLogout();
+    };
+    window.addEventListener("webpilot-auth-expired", onAuthExpired);
+    return () => {
+      window.removeEventListener("webpilot-auth-expired", onAuthExpired);
+    };
+  }, [handleLogout]);
+
   const activeTask = useMemo(() => {
     if (activeTaskId) {
       const matched = tasks.find((t) => t.id === activeTaskId);
