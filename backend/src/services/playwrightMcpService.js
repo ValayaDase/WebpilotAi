@@ -118,6 +118,34 @@ export async function createPlaywrightMcpClient(options = {}) {
   const mcpClient = new McpClientService("webpilot-playwright-client");
   mcpClient.cdpPort = cdpPort;
 
+  // MCP SDK's StdioClientTransport drops non-allowlisted env vars on Linux (including
+  // PLAYWRIGHT_BROWSERS_PATH), so forward Playwright/container env explicitly.
+  const childEnv = {};
+  for (const key of [
+    "PLAYWRIGHT_BROWSERS_PATH",
+    "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH",
+    "PLAYWRIGHT_SKIP_BROWSER_GC",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "NODE_ENV",
+  ]) {
+    if (process.env[key] !== undefined) {
+      childEnv[key] = process.env[key];
+    }
+  }
+  if (
+    !childEnv.PLAYWRIGHT_BROWSERS_PATH &&
+    process.platform === "linux" &&
+    fs.existsSync("/ms-playwright")
+  ) {
+    childEnv.PLAYWRIGHT_BROWSERS_PATH = "/ms-playwright";
+  }
+
   const originalDisconnect = mcpClient.disconnect.bind(mcpClient);
   mcpClient.disconnect = async () => {
     try {
@@ -131,7 +159,10 @@ export async function createPlaywrightMcpClient(options = {}) {
   };
 
   try {
-    await mcpClient.connect("node", args);
+    console.info(
+      `[PlaywrightMCP] Connecting (headless=${headless}, browsersPath=${childEnv.PLAYWRIGHT_BROWSERS_PATH || "default"})`
+    );
+    await mcpClient.connect("node", args, childEnv);
   } catch (error) {
     if (tempConfigPath) {
       await fs.promises.unlink(tempConfigPath).catch(() => {});
