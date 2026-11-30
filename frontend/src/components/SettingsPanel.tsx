@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { CalendarClock, Eye, Layers, Monitor, ShieldCheck } from "lucide-react";
+import { CalendarClock, Eye, Layers, Monitor, ShieldCheck, Volume2 } from "lucide-react";
 import type { SystemHealthState } from "./Header";
 
 interface SettingsPanelProps {
@@ -13,6 +13,8 @@ interface SettingsPanelProps {
   onToggleDefaultHeadless: (next: boolean) => void;
   totalTasksCount: number;
   totalSchedulesCount: number;
+  aiVoiceEnabled: boolean;
+  onToggleAiVoice: (next: boolean) => void;
 }
 
 export const SettingsPanel = memo(function SettingsPanel({
@@ -24,6 +26,8 @@ export const SettingsPanel = memo(function SettingsPanel({
   onToggleDefaultHeadless,
   totalTasksCount,
   totalSchedulesCount,
+  aiVoiceEnabled,
+  onToggleAiVoice,
 }: SettingsPanelProps) {
   return (
     <div className="space-y-6">
@@ -79,6 +83,24 @@ export const SettingsPanel = memo(function SettingsPanel({
               disabled={!isAuthenticated}
               checked={defaultHeadless}
               onChange={(e) => onToggleDefaultHeadless(e.target.checked)}
+              className="mt-1 h-4.5 w-4.5 accent-[#6B3E23] disabled:opacity-45 cursor-pointer"
+            />
+          </label>
+                    <label className="flex items-start justify-between gap-4 rounded-3xl border border-[#E7D5C0] bg-[#FAF3EA] p-4 cursor-pointer hover:border-[#CFAF8C] transition-colors">
+            <div>
+              <p className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[#2D1A10]">
+                <Volume2 className="h-4 w-4 text-[#8E5731]" />
+                AI Voice Narration
+              </p>
+              <p className="mt-0.5 text-[12.5px] text-[#7A5C47]">
+                Reads out each step, approval prompt, and final result aloud while tasks run.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              disabled={!isAuthenticated}
+              checked={aiVoiceEnabled}
+              onChange={(e) => onToggleAiVoice(e.target.checked)}
               className="mt-1 h-4.5 w-4.5 accent-[#6B3E23] disabled:opacity-45 cursor-pointer"
             />
           </label>

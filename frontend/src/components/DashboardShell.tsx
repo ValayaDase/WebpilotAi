@@ -54,6 +54,7 @@ import {
   ACTIVE_TASK_STATUSES,
   APPROVAL_TASK_STATUSES,
 } from "./taskUiHelpers";
+import { speakText, stopSpeaking } from "@/lib/voiceNarration";
 
 function buildTaskNotification(
   task: Task,
@@ -200,6 +201,11 @@ export function DashboardShell() {
     () => readLocalBoolPref("webpilot.defaultHeadless", false),
     () => false
   );
+    const aiVoiceEnabled = useSyncExternalStore(
+    subscribeLocalPref,
+    () => readLocalBoolPref("webpilot.aiVoiceEnabled", false),
+    () => false
+  );
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [toasts, setToasts] = useState<AppNotification[]>([]);
@@ -227,6 +233,7 @@ export function DashboardShell() {
   const resumingSetRef = useRef<Set<string>>(new Set());
   const submitInFlightRef = useRef<boolean>(false);
   const lastMutationAtRef = useRef<number>(0);
+  const spokenEventsRef = useRef<Set<string>>(new Set());
 
   const handleToggleAutoOpenPreview = useCallback((next: boolean) => {
     writeLocalBoolPref("webpilot.autoOpenPreview", next);
@@ -234,6 +241,14 @@ export function DashboardShell() {
 
   const handleToggleDefaultHeadless = useCallback((next: boolean) => {
     writeLocalBoolPref("webpilot.defaultHeadless", next);
+  }, []);
+  const handleToggleAiVoice = useCallback((next: boolean) => {
+  writeLocalBoolPref("webpilot.aiVoiceEnabled", next);
+  if (!next) {
+    stopSpeaking();
+  } else {
+    speakText("AI voice narration is now turned on.", { interrupt: true });
+  }
   }, []);
 
   const dismissToast = useCallback((id: string) => {
@@ -572,6 +587,7 @@ export function DashboardShell() {
     setDetailsModal(null);
     setNotifications([]);
     setToasts([]);
+    stopSpeaking();
     setActiveNav("dashboard");
   }, []);
 
@@ -648,6 +664,57 @@ export function DashboardShell() {
 
     return () => clearInterval(timer);
   }, [currentUser, anyBackgroundRunning, processTaskList]);
+
+  //ai speaking feature
+    useEffect(() => {
+    if (!aiVoiceEnabled || !activeTask) {
+      if (!aiVoiceEnabled) stopSpeaking();
+      return;
+    }
+
+    // 1) Har naya step / log bolega
+    const latestLog = activeTask.logs?.[activeTask.logs.length - 1];
+    const stepText =
+      latestLog?.message || activeTask.progress?.currentStepLabel || "";
+    if (stepText) {
+      const stepKey = `${activeTask.id}:step:${stepText}`;
+      if (!spokenEventsRef.current.has(stepKey)) {
+        spokenEventsRef.current.add(stepKey);
+        speakText(stepText);
+      }
+    }
+
+    // 2) Approval ke liye ruke toh batayega
+    if (
+      APPROVAL_TASK_STATUSES.has(activeTask.status) &&
+      activeTask.pendingApproval?.reason
+    ) {
+      const approvalKey = `${activeTask.id}:approval:${activeTask.pendingApproval.requestedAt}`;
+      if (!spokenEventsRef.current.has(approvalKey)) {
+        spokenEventsRef.current.add(approvalKey);
+        speakText(`Approval needed. ${activeTask.pendingApproval.reason}`);
+      }
+    }
+
+    // 3) Final result / error bolega
+    if (activeTask.status === "completed") {
+      const summary =
+        activeTask.result?.extractedData?.summary ||
+        activeTask.result?.summary ||
+        "Task completed.";
+      const doneKey = `${activeTask.id}:completed:${activeTask.updatedAt ?? ""}`;
+      if (!spokenEventsRef.current.has(doneKey)) {
+        spokenEventsRef.current.add(doneKey);
+        speakText(`Task finished. ${summary}`);
+      }
+    } else if (activeTask.status === "failed" && activeTask.error) {
+      const errKey = `${activeTask.id}:failed:${activeTask.error}`;
+      if (!spokenEventsRef.current.has(errKey)) {
+        spokenEventsRef.current.add(errKey);
+        speakText(`Task could not finish. ${activeTask.error}`);
+      }
+    }
+  }, [aiVoiceEnabled, activeTask]);
 
   // Unified Submit & Run handler — creates task AND starts execution immediately
   const handleTaskSubmitAndRun = useCallback(
@@ -1231,6 +1298,8 @@ export function DashboardShell() {
               onToggleDefaultHeadless={handleToggleDefaultHeadless}
               totalTasksCount={tasks.length}
               totalSchedulesCount={schedules.length}
+              aiVoiceEnabled={aiVoiceEnabled}
+              onToggleAiVoice={handleToggleAiVoice}
             />
           )}
         </main>
