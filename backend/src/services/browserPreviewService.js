@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import WebSocket, { WebSocketServer } from "ws";
+import { isAllowedFrontendOrigin } from "../config/origins.js";
 
 const SESSION_RETENTION_MS = 15 * 60_000;
 const MAX_CACHED_SESSIONS = 20;
@@ -776,7 +777,11 @@ function registerSubscriber(taskId, ws) {
  * Attaches the read-only, origin-checked, token-authenticated WebSocket preview endpoint
  * to the Express HTTP server at /ws/preview.
  */
-export function attachBrowserPreviewWebSocket(httpServer, { allowedOrigin }) {
+export function attachBrowserPreviewWebSocket(
+  httpServer,
+  { allowedOrigin, allowedOrigins } = {}
+) {
+  const configuredOrigins = allowedOrigins ?? allowedOrigin;
   const wss = new WebSocketServer({ noServer: true });
 
   const heartbeat = setInterval(() => {
@@ -812,7 +817,7 @@ export function attachBrowserPreviewWebSocket(httpServer, { allowedOrigin }) {
     }
 
     const origin = req.headers.origin;
-    if (origin && allowedOrigin && origin !== allowedOrigin) {
+    if (origin && !isAllowedFrontendOrigin(origin, configuredOrigins)) {
       socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
       socket.destroy();
       return;

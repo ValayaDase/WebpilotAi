@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import Task, { toTaskSummaryJson } from "../models/Task.js";
 import { isDatabaseConnected } from "../config/db.js";
+import { isAllowedFrontendOrigin } from "../config/origins.js";
 import { understandTask } from "../services/taskUnderstandingService.js";
 import { createTaskPlan } from "../services/taskPlannerService.js";
 import {
@@ -1107,9 +1108,8 @@ async function doesTaskExist(id, userId = null) {
  */
 export async function issueTaskPreviewToken(req, res, next) {
   try {
-    const allowedOrigin = process.env.FRONTEND_URL || "http://localhost:3000";
     const origin = req.headers.origin;
-    if (origin && origin !== allowedOrigin) {
+    if (origin && !isAllowedFrontendOrigin(origin)) {
       return res.status(403).json({
         success: false,
         message: "Origin not authorized for live preview.",
