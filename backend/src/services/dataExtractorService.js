@@ -11,6 +11,13 @@ Rules:
   * "comparison" when comparing products, internships/jobs, hotels, courses, services, or multi-option listings.
   * "application" when the task involved selecting an opportunity/service, filling a form/application/registration/booking, or submitting after approval.
   * "general" for single-page extraction, verification, or simple navigation tasks.
+- When resultMode is "comparison", dynamically design optionColumnLabel and comparisonColumns (2 to 4 columns) specifically for the user's task domain, and fill matching values in each item's attributes array:
+  * Jobs / Internships: optionColumnLabel = "Role & Company", comparisonColumns = e.g. [{key:"location",label:"Location"}, {key:"stipend",label:"Stipend / Pay"}, {key:"skills",label:"Stack & Role"}, {key:"posted",label:"Posted / Duration"}] (omit stipend column if no compensation is listed).
+  * Products / Electronics / Shopping: optionColumnLabel = "Product / Model", comparisonColumns = e.g. [{key:"price",label:"Price"}, {key:"specs",label:"Specs & Variant"}, {key:"rating",label:"Rating & Delivery"}].
+  * Hotels / Stays: optionColumnLabel = "Hotel / Property", comparisonColumns = e.g. [{key:"price",label:"Price / Night"}, {key:"location",label:"Location"}, {key:"rating",label:"Rating & Amenities"}].
+  * Courses / Education: optionColumnLabel = "Course & Platform", comparisonColumns = e.g. [{key:"fee",label:"Fee"}, {key:"duration",label:"Duration & Level"}, {key:"rating",label:"Rating"}].
+  * Choose any custom domain-appropriate columns when comparing other categories (flights, colleges, SaaS tools, rentals, etc.), excluding Rank, Option, Status, and Website (rendered separately).
+- NEVER put city names, states, locations, dates, or non-monetary text inside "price" (locations belong in "locationOrContext" and attributes with key "location").
 - Extract ONLY information explicitly present in Observed Page Data, Cycles, or Agent Summary.
 - NEVER fabricate prices, numericPrices, URLs, availability, ratings, delivery info, or seller names.
 - Provide the EXACT direct listing/product URL in sourceUrl when observed (not a generic homepage or search engine URL unless no item page existed; set sourceUrl to null if unverified).
@@ -22,6 +29,170 @@ Rules:
 - When resultMode is "application", populate applicationReport accurately (selectedOpportunity, selectedUrl, extractedRequirements, formFillingStatus, approvalStatus, submissionConfirmation) without inventing unexecuted submissions.
 - Return JSON matching the requested schema only.
 `.trim();
+
+const RESERVED_COLUMN_KEYS = new Set([
+  "rank",
+  "option",
+  "title",
+  "website",
+  "link",
+  "url",
+  "source",
+  "status",
+]);
+
+function looksMonetaryOrFree(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return (
+    /([₹$€£¥]|\b(?:rs\.?|inr|usd|eur|gbp|free|unpaid|paid|negotiable|stipend|per\s+month|per\s+year|per\s+night|lpa)\b|\/mo\b|\/month\b|\/yr\b|\/year\b|\/night\b)/i.test(
+      trimmed
+    ) ||
+    /^\s*[~+]?\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*(?:-|to|–)\s*\d[\d,]*(?:\.\d{1,2})?)?\s*(?:k|lakh|cr)?\s*$/i.test(
+      trimmed
+    )
+  );
+}
+
+function sanitizeAttributesList(rawAttrs) {
+  if (!Array.isArray(rawAttrs)) return null;
+  const seen = new Set();
+  const clean = [];
+  for (const entry of rawAttrs) {
+    if (!entry || typeof entry.key !== "string") continue;
+    const key = entry.key.trim();
+    const val = typeof entry.value === "string" ? entry.value.trim() : null;
+    if (!key || !val) continue;
+    const normKey = key.toLowerCase();
+    if (seen.has(normKey)) continue;
+    seen.add(normKey);
+    clean.push({ key, value: val });
+  }
+  return clean.length > 0 ? clean : null;
+}
+
+function inferDomainComparisonPreset({ instruction = "", understanding = null, items = [] }) {
+  const haystack = [
+    instruction,
+    understanding?.goal ?? "",
+    understanding?.entities?.topic ?? "",
+    ...(Array.isArray(understanding?.comparisonCriteria) ? understanding.comparisonCriteria : []),
+    ...items.slice(0, 5).map((i) => `${i.title ?? ""} ${i.details ?? ""} ${i.specifications ?? ""}`),
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  if (/\b(intern|internship|job|hiring|opening|co-op|recruit|career|developer|engineer|stipend|salary)\b/.test(haystack)) {
+    return {
+      domain: "jobs",
+      optionColumnLabel: "Role & Company",
+      metricLabel: "Stipend",
+      priceColumnLabel: "Stipend / Pay",
+      detailsColumnLabel: "Stack & Timeline",
+    };
+  }
+  if (/\b(hotel|resort|hostel|stay|airbnb|villa|apartment|flat|rent|bhk|accommodation)\b/.test(haystack)) {
+    return {
+      domain: "hotels",
+      optionColumnLabel: "Property",
+      metricLabel: /\brent|bhk|flat|apartment\b/.test(haystack) ? "Monthly Rent" : "Price / Night",
+      priceColumnLabel: /\brent|bhk|flat|apartment\b/.test(haystack) ? "Rent / Price" : "Price / Night",
+      detailsColumnLabel: "Amenities & Rating",
+    };
+  }
+  if (/\b(course|bootcamp|certification|tutorial|udemy|coursera|degree|college|university)\b/.test(haystack)) {
+    return {
+      domain: "courses",
+      optionColumnLabel: "Course & Provider",
+      metricLabel: "Fee",
+      priceColumnLabel: "Fee / Tuition",
+      detailsColumnLabel: "Duration & Rating",
+    };
+  }
+  if (/\b(flight|airline|train|bus|ticket|route)\b/.test(haystack)) {
+    return {
+      domain: "travel",
+      optionColumnLabel: "Carrier / Route",
+      metricLabel: "Fare",
+      priceColumnLabel: "Fare",
+      detailsColumnLabel: "Timing & Details",
+    };
+  }
+  return {
+    domain: "ecommerce",
+    optionColumnLabel: items.some((i) => i.numericPrice !== null || i.price) ? "Product / Option" : "Option",
+    metricLabel: "Price",
+    priceColumnLabel: "Price",
+    detailsColumnLabel: items.some((i) => i.rating || i.specifications) ? "Specs & Rating" : "Details",
+  };
+}
+
+function getItemValueForColumnKey(item, colKey, colLabel = "") {
+  const k = `${colKey} ${colLabel}`.toLowerCase();
+  if (Array.isArray(item.attributes)) {
+    const matched = item.attributes.find(
+      (a) => a.key.trim().toLowerCase() === colKey.trim().toLowerCase()
+    );
+    if (matched?.value) return matched.value;
+  }
+  if (/(price|stipend|salary|fee|cost|rent|fare|pay)/.test(k)) return item.price || null;
+  if (/(location|city|area|region|remote|address|place)/.test(k)) return item.locationOrContext || null;
+  if (/(rating|review|score|star)/.test(k)) return item.rating || null;
+  if (/(posted|timeline|duration|delivery|date|deadline|schedule)/.test(k)) {
+    return item.deliveryOrTimeline || null;
+  }
+  if (/(availability|stock|open)/.test(k)) return item.availability || null;
+  if (/(spec|skill|stack|feature|highlight|detail|amenit|syllabus|summary)/.test(k)) {
+    return item.specifications || item.details || null;
+  }
+  if (/(variant|type|mode|format|edition)/.test(k)) return item.variant || null;
+  return null;
+}
+
+function resolveComparisonColumnsForBackend(rawColumns, items, preset) {
+  const cleaned = [];
+  const seenKeys = new Set();
+
+  if (Array.isArray(rawColumns)) {
+    for (const col of rawColumns) {
+      if (!col?.key || !col?.label) continue;
+      const key = col.key.trim();
+      const label = col.label.trim();
+      const norm = key.toLowerCase();
+      if (!key || !label || RESERVED_COLUMN_KEYS.has(norm) || RESERVED_COLUMN_KEYS.has(label.toLowerCase())) {
+        continue;
+      }
+      if (seenKeys.has(norm)) continue;
+      const hasAnyValue = items.some((it) => Boolean(getItemValueForColumnKey(it, key, label)));
+      if (!hasAnyValue) continue;
+      seenKeys.add(norm);
+      cleaned.push({ key, label });
+      if (cleaned.length >= 4) break;
+    }
+  }
+
+  if (cleaned.length > 0) {
+    return cleaned;
+  }
+
+  const fallback = [];
+  if (items.some((i) => Boolean(i.price))) {
+    fallback.push({ key: "price", label: preset.priceColumnLabel });
+  }
+  if (items.some((i) => Boolean(i.locationOrContext))) {
+    fallback.push({ key: "location", label: "Location" });
+  }
+  if (items.some((i) => Boolean(i.specifications || i.details))) {
+    fallback.push({ key: "details", label: preset.detailsColumnLabel });
+  } else if (items.some((i) => Boolean(i.deliveryOrTimeline))) {
+    fallback.push({ key: "timeline", label: preset.domain === "jobs" ? "Posted / Mode" : "Timeline" });
+  }
+  if (items.some((i) => Boolean(i.rating)) && fallback.length < 4 && !/rating/i.test(preset.detailsColumnLabel)) {
+    fallback.push({ key: "rating", label: "Rating" });
+  }
+  return fallback.length > 0 ? fallback.slice(0, 4) : [{ key: "details", label: "Details" }];
+}
 
 function sanitizeHttpUrl(value) {
   if (typeof value !== "string" || value.trim().length === 0) {
@@ -68,8 +239,26 @@ function normalizeDedupeToken(str) {
  * Normalizes, deduplicates, verifies URLs/prices, and validates extracted data
  * against ExtractedDataSchema while enforcing user constraints like maxResults.
  */
-export function validateExtractedData(rawPayload, preferences = {}) {
-  const parsed = ExtractedDataSchema.parse(rawPayload);
+export function validateExtractedData(rawPayload, preferences = {}, context = {}) {
+  const preparedPayload = {
+    ...(rawPayload ?? {}),
+    optionColumnLabel: rawPayload?.optionColumnLabel ?? null,
+    comparisonColumns: rawPayload?.comparisonColumns ?? null,
+    comparisonMetrics: rawPayload?.comparisonMetrics
+      ? {
+          ...rawPayload.comparisonMetrics,
+          metricLabel: rawPayload.comparisonMetrics.metricLabel ?? null,
+        }
+      : null,
+    items: Array.isArray(rawPayload?.items)
+      ? rawPayload.items.map((item) => ({
+          ...item,
+          attributes: item?.attributes ?? null,
+        }))
+      : [],
+  };
+
+  const parsed = ExtractedDataSchema.parse(preparedPayload);
 
   const maxResults =
     typeof preferences.maxResults === "number" && preferences.maxResults > 0
@@ -126,15 +315,25 @@ export function validateExtractedData(rawPayload, preferences = {}) {
         ? item.numericPrice
         : null;
 
+    let cleanPrice = item.price?.trim() || null;
+    let cleanLocation = item.locationOrContext?.trim() || null;
+    // Recover cases where a non-monetary city/location was placed in `price`
+    if (cleanPrice && numericPrice === null && !looksMonetaryOrFree(cleanPrice)) {
+      if (!cleanLocation) {
+        cleanLocation = cleanPrice;
+      }
+      cleanPrice = null;
+    }
+
     dedupedItems.push({
       ...item,
       title: cleanTitle,
       subtitle: item.subtitle?.trim() || null,
-      locationOrContext: item.locationOrContext?.trim() || null,
+      locationOrContext: cleanLocation,
       details: item.details.trim(),
       sourceUrl: finalUrl,
       sourceSite: item.sourceSite?.trim() || null,
-      price: item.price?.trim() || null,
+      price: cleanPrice,
       numericPrice,
       currency: item.currency?.trim() || null,
       variant: cleanVariant,
@@ -143,6 +342,7 @@ export function validateExtractedData(rawPayload, preferences = {}) {
       availability: item.availability?.trim() || null,
       deliveryOrTimeline: item.deliveryOrTimeline?.trim() || null,
       sellerOrOrganization: cleanSeller,
+      attributes: sanitizeAttributesList(item.attributes),
       rank: item.rank ?? null,
       rankReason: item.rankReason?.trim() || null,
       verificationStatus,
@@ -164,7 +364,23 @@ export function validateExtractedData(rawPayload, preferences = {}) {
       : {}),
   }));
 
-  // Compute or enrich comparison price spread deterministically when verified numeric prices exist
+  const preset = inferDomainComparisonPreset({
+    instruction: context.instruction ?? "",
+    understanding: context.understanding ?? null,
+    items: normalizedItems,
+  });
+
+  const resolvedColumns =
+    parsed.resultMode === "comparison" && normalizedItems.length > 0
+      ? resolveComparisonColumnsForBackend(parsed.comparisonColumns, normalizedItems, preset)
+      : null;
+
+  const resolvedOptionLabel =
+    parsed.resultMode === "comparison"
+      ? parsed.optionColumnLabel?.trim() || preset.optionColumnLabel
+      : parsed.optionColumnLabel?.trim() || null;
+
+  // Compute or enrich comparison price/stipend spread deterministically when verified numeric prices exist
   let comparisonMetrics = parsed.comparisonMetrics ?? null;
   if (parsed.resultMode === "comparison") {
     const priced = normalizedItems.filter(
@@ -177,6 +393,12 @@ export function validateExtractedData(rawPayload, preferences = {}) {
     const totalRemoved =
       (comparisonMetrics?.duplicatesRemovedCount ?? 0) + autoRemoved;
 
+    const metricLabel = comparisonMetrics?.metricLabel?.trim() || preset.metricLabel;
+    const pricingRequested =
+      preset.domain === "ecommerce" ||
+      Boolean(context.understanding?.entities?.budgetOrLimit) ||
+      priced.length > 0;
+
     if (priced.length >= 2) {
       const sortedByPrice = [...priced].sort(
         (a, b) => a.numericPrice - b.numericPrice
@@ -186,10 +408,11 @@ export function validateExtractedData(rawPayload, preferences = {}) {
       const sameCurrency = low.currency && low.currency === high.currency;
       const diffText = sameCurrency
         ? `${low.currency} ${(high.numericPrice - low.numericPrice).toLocaleString()} difference between ${low.price || low.numericPrice} (${low.sourceSite || low.title}) and ${high.price || high.numericPrice} (${high.sourceSite || high.title}).`
-        : `Compared ${priced.length} priced listings from ${low.price || low.numericPrice} to ${high.price || high.numericPrice}.`;
+        : `Compared ${priced.length} listings from ${low.price || low.numericPrice} to ${high.price || high.numericPrice}.`;
 
       comparisonMetrics = {
         bestValuePick: comparisonMetrics?.bestValuePick ?? normalizedItems[0]?.title ?? null,
+        metricLabel,
         lowestPriceObserved:
           comparisonMetrics?.lowestPriceObserved ??
           `${low.price || low.numericPrice}${low.sourceSite ? ` (${low.sourceSite})` : ""}`,
@@ -201,16 +424,19 @@ export function validateExtractedData(rawPayload, preferences = {}) {
         duplicatesRemovedCount: totalRemoved,
         rankingMethodology:
           comparisonMetrics?.rankingMethodology ??
-          "Ranked by requirement match, verified availability, and observed price.",
+          "Ranked by requirement match, verified availability, and observed listing data.",
       };
     } else if (comparisonMetrics || totalRemoved > 0) {
       comparisonMetrics = {
         bestValuePick: comparisonMetrics?.bestValuePick ?? null,
+        metricLabel: priced.length > 0 ? metricLabel : comparisonMetrics?.metricLabel ?? null,
         lowestPriceObserved: comparisonMetrics?.lowestPriceObserved ?? null,
         highestPriceObserved: comparisonMetrics?.highestPriceObserved ?? null,
         priceDifferenceSummary:
           comparisonMetrics?.priceDifferenceSummary ??
-          "Fewer than 2 verified numeric prices observed; cannot compute price spread or claim cheapest.",
+          (pricingRequested
+            ? "Fewer than 2 verified numeric values observed; cannot compute numeric spread."
+            : null),
         duplicatesRemovedCount: totalRemoved,
         rankingMethodology: comparisonMetrics?.rankingMethodology ?? null,
       };
@@ -220,6 +446,8 @@ export function validateExtractedData(rawPayload, preferences = {}) {
   return ExtractedDataSchema.parse({
     resultMode: parsed.resultMode ?? "general",
     summary: parsed.summary.trim(),
+    optionColumnLabel: resolvedOptionLabel,
+    comparisonColumns: resolvedColumns,
     items: normalizedItems,
     totalFound: normalizedItems.length,
     comparisonMetrics,
@@ -301,7 +529,10 @@ Extract verified structured results matching ExtractedDataSchema.
     }
   );
 
-  const validated = validateExtractedData(data, input.preferences ?? {});
+  const validated = validateExtractedData(data, input.preferences ?? {}, {
+    instruction: input.instruction,
+    understanding: input.understanding ?? null,
+  });
 
   return {
     model,
@@ -348,6 +579,8 @@ export function buildProgressiveExtractedData(
       {
         resultMode,
         summary: progressText,
+        optionColumnLabel: null,
+        comparisonColumns: null,
         items: validItems,
         totalFound: validItems.length,
         comparisonMetrics: null,
@@ -356,7 +589,8 @@ export function buildProgressiveExtractedData(
         confidenceNote:
           "Progressive live results captured directly from visited pages; final validation completes when execution finishes.",
       },
-      preferences
+      preferences,
+      { understanding }
     );
   } catch {
     return null;

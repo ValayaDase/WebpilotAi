@@ -186,6 +186,16 @@ export interface TaskLog {
   timestamp: string;
 }
 
+export interface ComparisonColumn {
+  key: string;
+  label: string;
+}
+
+export interface DynamicAttribute {
+  key: string;
+  value: string | null;
+}
+
 export interface ExtractedItem {
   title: string;
   subtitle: string | null;
@@ -202,6 +212,7 @@ export interface ExtractedItem {
   availability?: string | null;
   deliveryOrTimeline?: string | null;
   sellerOrOrganization?: string | null;
+  attributes?: DynamicAttribute[] | null;
   rank?: number | null;
   rankReason?: string | null;
   verificationStatus?: "verified" | "unavailable" | "outdated" | "unverified" | null;
@@ -209,6 +220,7 @@ export interface ExtractedItem {
 
 export interface ComparisonMetrics {
   bestValuePick: string | null;
+  metricLabel?: string | null;
   lowestPriceObserved: string | null;
   highestPriceObserved: string | null;
   priceDifferenceSummary: string | null;
@@ -228,6 +240,8 @@ export interface ApplicationReport {
 export interface ExtractedData {
   resultMode?: "comparison" | "application" | "general" | null;
   summary: string;
+  optionColumnLabel?: string | null;
+  comparisonColumns?: ComparisonColumn[] | null;
   items: ExtractedItem[];
   totalFound: number;
   comparisonMetrics?: ComparisonMetrics | null;

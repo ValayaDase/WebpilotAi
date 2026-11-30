@@ -285,6 +285,32 @@ export const AgentDecisionSchema = z.object({
     ),
 });
 
+export const ComparisonColumnSchema = z.object({
+  key: z
+    .string()
+    .min(1)
+    .describe(
+      "Short lowercase column key matched in item attributes (e.g. 'location', 'stipend', 'skills', 'posted', 'price', 'specs', 'rating', 'duration', 'fee')."
+    ),
+  label: z
+    .string()
+    .min(1)
+    .describe(
+      "Domain-specific column header shown in the comparison table (e.g. 'Location', 'Stipend / Pay', 'Role & Posted', 'Price', 'Specs & Variant', 'Fee', 'Rating')."
+    ),
+});
+
+export const DynamicAttributeSchema = z.object({
+  key: z
+    .string()
+    .min(1)
+    .describe("Column key matching one of comparisonColumns[].key."),
+  value: z
+    .string()
+    .nullable()
+    .describe("Observed value for this column on this listing, or null if not observed."),
+});
+
 export const ExtractedItemSchema = z.object({
   title: z.string().min(1).describe("Primary title or name of the extracted item."),
   subtitle: z
@@ -294,7 +320,7 @@ export const ExtractedItemSchema = z.object({
   locationOrContext: z
     .string()
     .nullable()
-    .describe("Location, date, stipend, or key context if observed, otherwise null."),
+    .describe("Location (city, state, remote), date, or key context if observed, otherwise null."),
   details: z
     .string()
     .min(1)
@@ -310,7 +336,7 @@ export const ExtractedItemSchema = z.object({
   price: z
     .string()
     .nullable()
-    .describe("Exact observed price/stipend/fee string (never fabricated), or null."),
+    .describe("Exact observed monetary price, stipend, salary, fare, or fee string ONLY (never put city names, dates, or locations here), or null."),
   numericPrice: z
     .number()
     .nullable()
@@ -338,11 +364,17 @@ export const ExtractedItemSchema = z.object({
   deliveryOrTimeline: z
     .string()
     .nullable()
-    .describe("Observed delivery date, duration, or application deadline if present, otherwise null."),
+    .describe("Observed delivery date, duration, posted age, or application deadline if present, otherwise null."),
   sellerOrOrganization: z
     .string()
     .nullable()
     .describe("Seller, vendor, employer, or provider name if observed, otherwise null."),
+  attributes: z
+    .array(DynamicAttributeSchema)
+    .nullable()
+    .describe(
+      "Domain-specific attribute values matching comparisonColumns keys for dynamic comparison tables (never guess missing values), or null."
+    ),
   rank: z
     .number()
     .int()
@@ -364,6 +396,10 @@ export const ComparisonMetricsSchema = z.object({
     .string()
     .nullable()
     .describe("Top-ranked option backed by observed evidence, otherwise null."),
+  metricLabel: z
+    .string()
+    .nullable()
+    .describe("Domain-appropriate label for numeric metric cards if applicable (e.g. 'Price', 'Stipend', 'Fee', 'Fare', 'Price / Night'), otherwise null."),
   lowestPriceObserved: z
     .string()
     .nullable()
@@ -375,7 +411,7 @@ export const ComparisonMetricsSchema = z.object({
   priceDifferenceSummary: z
     .string()
     .nullable()
-    .describe("Calculated price spread across compared options/sources, or explicit note if insufficient pricing data."),
+    .describe("Calculated numeric spread across compared options/sources if pricing exists, or a brief domain-relevant comparison note (or null)."),
   duplicatesRemovedCount: z
     .number()
     .int()
@@ -424,6 +460,14 @@ export const ExtractedDataSchema = z.object({
     .string()
     .min(1)
     .describe("Concise overall summary of the extracted findings."),
+  optionColumnLabel: z
+    .string()
+    .nullable()
+    .describe("Header label for the primary listing column in comparison view (e.g. 'Role & Company', 'Product & Brand', 'Hotel / Property', 'Course', 'Option'), or null."),
+  comparisonColumns: z
+    .array(ComparisonColumnSchema)
+    .nullable()
+    .describe("2 to 4 domain-appropriate dynamic column headers (excluding Rank, Option, Status, and Website) for resultMode === 'comparison', otherwise null."),
   items: z
     .array(ExtractedItemSchema)
     .describe("Structured list of extracted items matching the user instruction."),

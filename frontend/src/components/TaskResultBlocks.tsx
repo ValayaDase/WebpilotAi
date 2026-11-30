@@ -22,6 +22,7 @@ import {
   APPROVAL_TASK_STATUSES,
   VERIFICATION_BADGE_STYLES,
   formatTaskDate,
+  resolveDynamicComparisonTable,
 } from "./taskUiHelpers";
 
 export interface ApprovalResolveExtras {
@@ -442,6 +443,16 @@ export const ExtractedResultsBlock = memo(function ExtractedResultsBlock({
   compact?: boolean;
 }) {
   const extracted = task.result?.extractedData ?? null;
+  const visibleItems = useMemo(() => {
+    const items = extracted?.items ?? [];
+    return compact ? items.slice(0, 5) : items;
+  }, [extracted?.items, compact]);
+
+  const comparisonTable = useMemo(
+    () => resolveDynamicComparisonTable(task, visibleItems),
+    [task, visibleItems]
+  );
+
   if (!extracted && !task.result?.summary) {
     return (
       <div className="rounded-3xl border border-dashed border-[#D8BFA3] bg-[#FAF3EA] px-4 py-6 text-center text-xs text-[#7A5C47]">
@@ -449,9 +460,6 @@ export const ExtractedResultsBlock = memo(function ExtractedResultsBlock({
       </div>
     );
   }
-
-  const items = extracted?.items ?? [];
-  const visibleItems = compact ? items.slice(0, 5) : items;
 
   return (
     <div className="space-y-4 text-xs text-[#2D1A10]">
@@ -586,7 +594,9 @@ export const ExtractedResultsBlock = memo(function ExtractedResultsBlock({
                 )}
                 {extracted.comparisonMetrics.lowestPriceObserved && (
                   <div>
-                    <p className="text-[11px] text-[#7A5C47]">Lowest Price</p>
+                    <p className="text-[11px] text-[#7A5C47]">
+                      Lowest {comparisonTable.metricLabels.unit}
+                    </p>
                     <p className="mt-0.5 font-bold text-[#285A34]">
                       {extracted.comparisonMetrics.lowestPriceObserved}
                     </p>
@@ -594,18 +604,21 @@ export const ExtractedResultsBlock = memo(function ExtractedResultsBlock({
                 )}
                 {extracted.comparisonMetrics.highestPriceObserved && (
                   <div>
-                    <p className="text-[11px] text-[#7A5C47]">Highest Price</p>
+                    <p className="text-[11px] text-[#7A5C47]">
+                      Highest {comparisonTable.metricLabels.unit}
+                    </p>
                     <p className="mt-0.5 font-bold text-[#2D1A10]">
                       {extracted.comparisonMetrics.highestPriceObserved}
                     </p>
                   </div>
                 )}
-                {extracted.comparisonMetrics.priceDifferenceSummary && (
-                  <p className="text-[11.5px] text-[#4A2B18] sm:col-span-3">
-                    <strong>Price Difference:</strong>{" "}
-                    {extracted.comparisonMetrics.priceDifferenceSummary}
-                  </p>
-                )}
+                {comparisonTable.metricLabels.showSpreadSummary &&
+                  extracted.comparisonMetrics.priceDifferenceSummary && (
+                    <p className="text-[11.5px] text-[#4A2B18] sm:col-span-3">
+                      <strong>{comparisonTable.metricLabels.spreadLabel}:</strong>{" "}
+                      {extracted.comparisonMetrics.priceDifferenceSummary}
+                    </p>
+                  )}
                 {extracted.comparisonMetrics.rankingMethodology && (
                   <p className="text-[11.5px] text-[#7A5C47] sm:col-span-3">
                     <strong>How they were ranked:</strong>{" "}
@@ -620,9 +633,15 @@ export const ExtractedResultsBlock = memo(function ExtractedResultsBlock({
                 <thead className="bg-[#F4E9DA] text-[#4A2B18]">
                   <tr>
                     <th className="px-3.5 py-2.5 font-bold">Rank</th>
-                    <th className="px-3.5 py-2.5 font-bold">Option</th>
-                    <th className="px-3.5 py-2.5 font-bold">Price</th>
-                    <th className="px-3.5 py-2.5 font-bold">Details</th>
+                    <th className="px-3.5 py-2.5 font-bold">
+                      {comparisonTable.optionHeader}
+                    </th>
+                    {comparisonTable.columns.map((col) => (
+                      <th key={col.key} className="px-3.5 py-2.5 font-bold">
+                        {col.label}
+                      </th>
+                    ))}
+                    <th className="px-3.5 py-2.5 font-bold">Status</th>
                     <th className="px-3.5 py-2.5 font-bold">Website</th>
                   </tr>
                 </thead>
@@ -663,31 +682,43 @@ export const ExtractedResultsBlock = memo(function ExtractedResultsBlock({
                             </p>
                           )}
                         </td>
+                        {comparisonTable.columns.map((col) => {
+                          const cell = comparisonTable.getCellValue(item, col);
+                          return (
+                            <td
+                              key={col.key}
+                              className="px-3.5 py-3 text-[#4A2B18]"
+                            >
+                              {cell.primary ? (
+                                <p
+                                  className={
+                                    col.emphasize
+                                      ? "font-bold text-[#2D1A10]"
+                                      : "text-[#4A2B18]"
+                                  }
+                                >
+                                  {cell.primary}
+                                </p>
+                              ) : (
+                                <span className="text-[#8A6D57]">—</span>
+                              )}
+                              {cell.secondary && (
+                                <p className="mt-1 text-[#7A5C47]">
+                                  {cell.secondary}
+                                </p>
+                              )}
+                            </td>
+                          );
+                        })}
                         <td className="px-3.5 py-3">
-                          <p className="font-bold text-[#2D1A10]">
-                            {item.price || item.locationOrContext || "Not listed"}
-                          </p>
                           <span
-                            className={`mt-1 inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-semibold capitalize ${verBadge}`}
+                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-semibold capitalize ${verBadge}`}
                           >
                             {verStatus}
                           </span>
                           {item.availability && (
                             <p className="mt-1 text-[#7A5C47]">
                               {item.availability}
-                            </p>
-                          )}
-                        </td>
-                        <td className="px-3.5 py-3 text-[#4A2B18]">
-                          <p>{item.specifications || item.details}</p>
-                          {(item.rating || item.deliveryOrTimeline) && (
-                            <p className="mt-1 text-[#7A5C47]">
-                              {[
-                                item.rating ? `Rating: ${item.rating}` : null,
-                                item.deliveryOrTimeline,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
                             </p>
                           )}
                         </td>
@@ -758,6 +789,22 @@ export const ExtractedResultsBlock = memo(function ExtractedResultsBlock({
                     </p>
                   )}
                   <p className="mt-1.5 text-[#4A2B18]">{item.details}</p>
+                  {item.attributes && item.attributes.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {item.attributes
+                        .filter((attr) => attr.value)
+                        .slice(0, 4)
+                        .map((attr) => (
+                          <span
+                            key={attr.key}
+                            className="rounded-full border border-[#E2CDB4] bg-[#F4E9DA] px-2.5 py-0.5 text-[10.5px] text-[#5B3B25]"
+                          >
+                            <span className="font-semibold">{attr.key}:</span>{" "}
+                            {attr.value}
+                          </span>
+                        ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

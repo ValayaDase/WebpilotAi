@@ -82,18 +82,28 @@ export function Sidebar({
   activeCount = 0,
   pendingApprovalCount = 0,
 }: SidebarProps) {
-  const sidebarContent = (
-    <div className="wp-sidebar-brown flex h-full flex-col justify-between bg-gradient-to-b from-[#2D1A10] via-[#3E2416] to-[#4F2F1D] px-3.5 py-5 text-[#FAF4EC] shadow-xl select-none rounded-r-3xl lg:rounded-3xl">
+  const renderSidebarContent = (collapsed: boolean) => (
+    <div
+      className={`wp-sidebar-brown flex h-full flex-col justify-between bg-gradient-to-b from-[#2D1A10] via-[#3E2416] to-[#4F2F1D] ${
+        collapsed ? "px-2.5 py-5" : "px-3.5 py-5"
+      } text-[#FAF4EC] shadow-xl select-none rounded-r-3xl lg:rounded-3xl`}
+    >
       <div>
         {/* Brand Row */}
         <div
-          className={`flex items-center ${
-            isCollapsed ? "justify-center" : "justify-between px-1.5"
-          } pb-5 border-b border-[#6C432A]/60`}
+          className={`flex ${
+            collapsed
+              ? "flex-col items-center gap-2.5 pb-4"
+              : "flex-row items-center justify-between px-1.5 pb-5"
+          } border-b border-[#6C432A]/60`}
         >
-          <div className="flex items-center gap-3">
-            <WebPilotLogo size={44} variant="darkBadge" />
-            {!isCollapsed && (
+          <div
+            className={`flex items-center ${
+              collapsed ? "justify-center" : "gap-3 min-w-0"
+            }`}
+          >
+            <WebPilotLogo size={collapsed ? 40 : 44} variant="darkBadge" />
+            {!collapsed && (
               <div className="min-w-0">
                 <p className="text-[16px] font-bold tracking-tight text-[#FDFBF8]">
                   WebPilot
@@ -105,14 +115,17 @@ export function Sidebar({
             )}
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center justify-center gap-1">
             <button
               type="button"
               onClick={onToggleCollapse}
-              title={isCollapsed ? "Expand menu" : "Collapse menu"}
-              className="hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-full text-[#DEC2A4] hover:bg-[#5E3923] hover:text-[#FDFBF8] transition-colors cursor-pointer"
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={collapsed ? "Expand menu" : "Collapse menu"}
+              className={`hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#DEC2A4] hover:bg-[#5E3923] hover:text-[#FDFBF8] transition-colors cursor-pointer ${
+                collapsed ? "bg-[#432717]/75 border border-[#6C432A]/50" : ""
+              }`}
             >
-              {isCollapsed ? (
+              {collapsed ? (
                 <PanelLeftOpen className="h-4 w-4" />
               ) : (
                 <PanelLeftClose className="h-4 w-4" />
@@ -130,7 +143,10 @@ export function Sidebar({
         </div>
 
         {/* Navigation Links */}
-        <nav aria-label="Main navigation" className="mt-5 space-y-2">
+        <nav
+          aria-label="Main navigation"
+          className={`mt-5 ${collapsed ? "space-y-2.5" : "space-y-2"}`}
+        >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeNav === item.id;
@@ -144,10 +160,11 @@ export function Sidebar({
                 key={item.id}
                 type="button"
                 disabled={isLocked}
+                aria-label={item.label}
                 title={
                   isLocked
                     ? "Sign in to access this section"
-                    : isCollapsed
+                    : collapsed
                       ? item.label
                       : undefined
                 }
@@ -156,29 +173,33 @@ export function Sidebar({
                   onSelectNav(item.id);
                   onCloseMobile();
                 }}
-                className={`group relative flex w-full items-center ${
-                  isCollapsed
-                    ? "justify-center px-2 py-3"
-                    : "justify-between px-3.5 py-3"
-                } rounded-2xl text-left transition-all duration-200 ${
+                className={`group relative flex items-center ${
+                  collapsed
+                    ? "mx-auto h-11 w-11 justify-center p-0"
+                    : "w-full justify-between px-3.5 py-3 text-left"
+                } rounded-2xl transition-all duration-200 ${
                   isLocked
                     ? "opacity-45 cursor-not-allowed text-[#C9A888]"
                     : isActive
                       ? "bg-gradient-to-r from-[#C88E5B] to-[#A66E3E] text-[#FDFBF8] shadow-md shadow-[#1D0F07]/40 cursor-pointer"
-                      : "text-[#EAD4BE] hover:bg-[#573420] hover:text-[#FDFBF8] cursor-pointer"
+                      : collapsed
+                        ? "bg-[#432717] text-[#DFBE9D] hover:bg-[#573420] hover:text-[#FDFBF8] cursor-pointer"
+                        : "text-[#EAD4BE] hover:bg-[#573420] hover:text-[#FDFBF8] cursor-pointer"
                 }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105 ${
-                      isActive
-                        ? "bg-[#FDFBF8]/20 text-[#FDFBF8]"
-                        : "bg-[#432717] text-[#DFBE9D] group-hover:bg-[#6A4129]"
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  {!isCollapsed && (
+                {collapsed ? (
+                  <Icon className="h-[18px] w-[18px] transition-transform duration-200 group-hover:scale-110" />
+                ) : (
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105 ${
+                        isActive
+                          ? "bg-[#FDFBF8]/20 text-[#FDFBF8]"
+                          : "bg-[#432717] text-[#DFBE9D] group-hover:bg-[#6A4129]"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </span>
                     <div className="min-w-0">
                       <p className="text-[13.5px] font-semibold truncate">
                         {item.label}
@@ -191,10 +212,10 @@ export function Sidebar({
                         {item.sublabel}
                       </p>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                {!isCollapsed && (showApprovalDot || showTaskCount) && (
+                {!collapsed && (showApprovalDot || showTaskCount) && (
                   <span
                     className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-bold ${
                       showApprovalDot
@@ -206,8 +227,8 @@ export function Sidebar({
                   </span>
                 )}
 
-                {isCollapsed && (showApprovalDot || showTaskCount) && (
-                  <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-[#F2B880] ring-2 ring-[#2D1A10]" />
+                {collapsed && (showApprovalDot || showTaskCount) && (
+                  <span className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-[#F2B880] ring-2 ring-[#2D1A10]" />
                 )}
               </button>
             );
@@ -217,7 +238,7 @@ export function Sidebar({
 
       {/* Bottom Safe-Mode Card */}
       <div className="mt-6">
-        {isCollapsed ? (
+        {collapsed ? (
           <div
             title="Safe Mode On: asks before submitting forms or paying"
             className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[#432717] text-[#E6C5A2] border border-[#6C432A]/60"
@@ -254,7 +275,7 @@ export function Sidebar({
         }`}
       >
         <div className="sticky top-3 h-[calc(100vh-1.5rem)]">
-          {sidebarContent}
+          {renderSidebarContent(isCollapsed)}
         </div>
       </aside>
 
@@ -268,7 +289,7 @@ export function Sidebar({
             className="fixed inset-0 bg-[#2D1A10]/45"
           />
           <aside className="relative z-10 h-full w-[274px] max-w-[85vw]">
-            {sidebarContent}
+            {renderSidebarContent(false)}
           </aside>
         </div>
       )}
