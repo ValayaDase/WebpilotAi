@@ -1,646 +1,485 @@
-# WebPilot AI — Autonomous Browser Agent & Orchestration Platform
+# WebPilot AI — Autonomous Multi-Site Web Task Agent
 
-> **Your browser. Your instructions. Your AI agent.**  
-> WebPilot AI is a full-stack autonomous web agent platform that understands natural-language instructions, creates step-by-step execution plans using **Google Gemini**, controls a real **Chromium** browser via **Playwright MCP (Model Context Protocol)**, pauses at sensitive actions (login, form submission, checkout/payment) for **Human-in-the-Loop (HITL)** approval, extracts **Zod-validated** structured data, and runs recurring scheduled workflows automatically.
+**WebPilot AI** is an autonomous, full-stack web task execution platform powered by **Google Gemini** (`@google/genai`), **Playwright MCP** (`@playwright/mcp`), **Model Context Protocol** (`@modelcontextprotocol/sdk`), **Express 5**, **MongoDB**, and **Next.js 16 (React 19)**.
+
+Given a natural-language or voice instruction (English, Hindi, Marathi, or code-mixed speech), WebPilot AI understands the intent, creates a multi-step plan, spins up real browser sessions via Playwright MCP, streams a **live Chromium preview over WebSockets** with element highlights, intelligently compares options across sites or fills forms using a **user's saved Basic Profile & uploaded documents**, pauses on a **Human-in-the-Loop (HITL) centered modal** before final submissions, purchases, or missing inputs, and reads task progress aloud via built-in **AI Voice Narration**.
 
 ---
 
 ## Table of Contents
 
-1. [What Is This Project?](#1-what-is-this-project)
-2. [Who Is It For? (Target Users & Use Cases)](#2-who-is-it-for-target-users--use-cases)
-3. [Who Built It & Project Origin](#3-who-built-it--project-origin)
-4. [Complete Tech Stack](#4-complete-tech-stack)
-5. [System Architecture Diagram](#5-system-architecture-diagram)
-6. [How It Works — Core Pipeline & Services](#6-how-it-works--core-pipeline--services)
-7. [Workflows & Flowcharts](#7-workflows--flowcharts)
-   - [End-to-End Task Execution & Approval Flowchart](#71-end-to-end-task-execution--approval-flowchart)
-   - [Task Lifecycle State Machine](#72-task-lifecycle-state-machine)
-   - [Observe → Decide → Act → Verify Sequence Diagram](#73-observe--decide--act--verify-sequence-diagram)
-   - [Background Scheduler & Approval Reminder Flowchart](#74-background-scheduler--approval-reminder-flowchart)
-   - [Frontend UI Navigation & Polling Flow](#75-frontend-ui-navigation--polling-flow)
-8. [Step-by-Step User Flow (How to Use the App)](#8-step-by-step-user-flow-how-to-use-the-app)
-9. [Installation & Setup Guide](#9-installation--setup-guide)
-10. [REST API Reference](#10-rest-api-reference)
-11. [Data Models & Zod Schemas](#11-data-models--zod-schemas)
-12. [Security, Safety Guardrails & Error Recovery](#12-security-safety-guardrails--error-recovery)
-13. [Project Directory Structure](#13-project-directory-structure)
-14. [Troubleshooting Guide](#14-troubleshooting-guide)
-15. [Current Limitations & Roadmap Notes](#15-current-limitations--roadmap-notes)
+1. [Key Capabilities](#1-key-capabilities)
+2. [Architecture & Execution Lifecycle](#2-architecture--execution-lifecycle)
+3. [Tech Stack](#3-tech-stack)
+4. [Prerequisites & Environment Variables](#4-prerequisites--environment-variables)
+5. [Installation & Running Locally](#5-installation--running-locally)
+6. [Docker Support (Backend)](#6-docker-support-backend)
+7. [REST API & WebSocket Reference](#7-rest-api--websocket-reference)
+8. [Data Models & Zod Structured Schemas](#8-data-models--zod-structured-schemas)
+9. [Security, Safety Guardrails & Privacy](#9-security-safety-guardrails--privacy)
+10. [Project Directory Structure](#10-project-directory-structure)
+11. [Troubleshooting Guide](#11-troubleshooting-guide)
 
 ---
 
-## 1. What Is This Project?
+## 1. Key Capabilities
 
-**WebPilot AI** turns plain English web tasks into autonomous browser sessions with strict schema validation and human safety controls.
+### Autonomous Planning, Execution & Multi-Site Research
+- **Intent Understanding (`taskUnderstandingService.js`):** Classifies instructions (`search`, `research`, `comparison`, `product_comparison`, `application`, `form_filling`, `extraction`, `navigation`) and workflow modes (`general`, `multi_site_research`, `product_comparison`, `application_form`, `extraction`).
+- **Dynamic Multi-Step Planning (`taskPlannerService.js`):** Generates 2–8 ordered execution steps (`navigate`, `search`, `inspect`, `extract`, `compare`, `fill_form`, `interact`, `summarize`) with explicit approval markers.
+- **Observe -> Decide -> Act -> Verify Loop (`agentLoopService.js`):** Drives real Playwright browser sessions using `browser_navigate`, `browser_navigate_back`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_press_key`, `browser_select_option`, `browser_file_upload`, `browser_wait_for`, `browser_tabs`, and parallel `batch_inspect_urls`.
+- **Parallel Multi-URL Inspection (`parallelResearchService.js`):** Inspects up to 6 distinct public listing/product URLs concurrently using a shared headless Playwright pool with tracker/media blocking and Cloudflare/CAPTCHA challenge detection.
 
-Instead of brittle CSS/XPath scraping scripts, WebPilot AI operates a closed-loop AI agent:
-1. **Understands** a natural-language instruction (e.g., *"Open 3 supplier sites with my test account, compare listings, fill the cart on the best one, and stop at checkout for my approval"*).
-2. **Plans** a 2–6 step execution strategy before opening the browser.
-3. **Executes** inside a real Chromium instance through `@playwright/mcp` using ARIA accessibility snapshots (`[ref=eXX]` element references) in an **Observe → Decide → Act → Verify** loop.
-4. **Protects sensitive operations** using a rule-and-LLM risk evaluator (`assessActionRisk`) that pauses execution (`pending_form_approval`) before submitting forms, placing orders, paying, or logging in without explicit test-account opt-in.
-5. **Extracts & Validates** observed webpage data into clean, structured cards/JSON validated against Zod schemas (`ExtractedDataSchema`).
-6. **Automates recurring tasks** on `weekly`, `daily`, or `hourly` schedules with built-in background reminders if an approval stays pending.
+### User Accounts, Data Isolation & Saved Basic Profile
+- **Auth & Per-User Isolation (`authService.js`, `authMiddleware.js`):** Registration (`scrypt` salted password hashing) and Login issuing HMAC-SHA256 JWTs (`7d` expiry). Every task, schedule, profile field, and uploaded document is isolated per `userId`.
+- **General Saved Basic Profile (`SettingsPanel.tsx`):** Users can save core personal details (`fullName`, `email`, `phone`, `age`, `address`, `professionalLink`) once in **Settings**. When starting form/application tasks without a saved profile, the **Tasks** composer surfaces a non-blocking tip reminding them that saving Basic Details helps autofill forms automatically.
+- **Per-Task Optional Inputs & Multi-Site Logins (`TaskInputCard.tsx`):** Supports per-task credential pairs (`testAccount` / `testAccounts`) for gated platforms and task-specific profile overrides without leaking secrets to Gemini.
 
----
+### One-Shot Missing Info Modal & Document Uploads
+- **Smart Form Detection & Anti-Misrouting Guard (`agentLoopService.js`):** Prevents job/internship application tasks from accidentally submitting generic "Contact Us" forms when a real application portal/form isn't open.
+- **Centered HITL Approval & Missing-Details Popup (`DashboardShell.tsx`):** Automatically opens whenever an active task enters `pending_form_approval` or `awaiting_approval`:
+  - **Missing Details & Documents Checklist (`provide_details`):** Collects all missing text fields AND required document files (`.pdf`, `.doc`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`, max 5 MB) in one batch. Uploaded documents are stored per-user under `backend/uploads/<userId>/` via `POST /api/auth/documents` and attached to browser forms using Playwright `browser_file_upload` (`{{DOC_PATH_<KEY>}}` placeholders).
+  - **Option Selection (`select_option`):** Lets the user pick from discovered candidates (e.g., job postings or products) before proceeding.
+  - **Form & Checkout Gate (`filledFieldsPreview`):** Displays populated field values and action summaries so the user must explicitly approve before final **Submit / Apply / Checkout / Pay**.
 
-## 2. Who Is It For? (Target Users & Use Cases)
+### Live Browser Preview & Real-Time Controls
+- **WebSocket Frame Streaming (`/ws/preview` via `browserPreviewService.js`):** Captures real-time browser screenshots, sanitized active URLs, page titles, cursor/target highlight bounding boxes, and pause reasons—streamed directly to `LiveBrowserPreview.tsx`.
+- **Mid-Run Controls:** Users can **Pause**, **Resume**, or **Stop** active browser executions in real time (`POST /api/tasks/:id/pause`, `resume`, `stop`), with an optional quiet background (headless) browser mode toggle in **Settings**.
 
-| Audience | How They Use WebPilot AI | Example Instruction |
-| :--- | :--- | :--- |
-| **Procurement & Operations Teams** | Compare vendor/supplier listings across tabs, prepare carts/order forms, and review before checkout approval | *"Open 3 supplier sites with my test account, compare listings, fill the cart on the best one, and stop at checkout for my approval."* |
-| **Researchers & Analysts** | Gather structured tables/lists from live web pages without writing custom scrapers | *"Research the top 5 AI conferences in India."* |
-| **Job Seekers & Students** | Search portals and extract structured role listings up to a configured `maxResults` cap | *"Find React developer internships in Mumbai."* |
-| **Automation & QA Engineers** | Experiment with MCP tool discovery, Playwright ARIA-driven browser actions, and safe HITL workflows | Using `/api/tasks/test-mcp`, `/api/tasks/automate`, or `/api/tasks/playwright-tools` |
-| **Repeat Workflow Owners** | Run scheduled weekly/daily/hourly checks automatically and approve final actions when notified | Creating a `Weekly Supplier Restock Check` inside **Weekly Jobs** |
-
----
-
-## 3. Who Built It & Project Origin
-
-- **Project Name:** WebPilot AI (`WebpilotAi`)
-- **Repository:** `https://github.com/ValayaDase/WebpilotAi.git`
-- **Primary Author (from Git History):** `ValayaDase` (`valayadase2005@gmail.com`)
-- **Development Milestones (Git Commits):**
-  1. `02f5746` — *Build WebPilot AI foundation and autonomous browser agent pipeline* (Next.js frontend dashboard, Express API, Gemini integration, Zod schemas, Playwright MCP loop, stdio MCP server, and data extraction).
-  2. `e784d9f` — *Add pending_form_approval status, form-submit guard, and approval reminders* (Human-in-the-loop form/checkout guard, `filledFieldsPreview`, recurring `ScheduledJob` scheduler, `SchedulesPanel` UI, and automatic pending approval reminders).
+### Voice Input, AI Voice Narration & Analytics UI
+- **Multilingual Voice Input (`voiceService.js`):** Records or submits speech in **English**, **Hindi**, **Marathi**, or code-mixed variations (`Marathi-English`, `Hindi-English`) via `POST /api/tasks/voice/interpret`, preserving budgets, counts, and safety constraints while generating an editable English instruction.
+- **AI Voice Narration (`voiceNarration.ts`):** Optional Settings toggle (`webpilot.aiVoiceEnabled`) using Web Speech Synthesis (`window.speechSynthesis`). Automatically sanitizes spoken text (`sanitizeSpeechText`) to strip URLs, task/job UUIDs, numeric IDs (6+ digits), cycle prefixes, and markdown noise while interrupting stale speech queues so step updates, approval prompts, and final summaries are announced cleanly.
+- **Tactile Dashboard & Charts (`DashboardAnalytics.tsx`, `RecentTasks.tsx`, `SchedulesPanel.tsx`):** Warm cream/espresso UI (`#FAF4EC` / `#FDFBF8` / `#6B3E23`) with animated orbiting `WebPilotLogo`, 7-day task activity bar chart, status breakdown donut chart, dynamic comparison tables (`TaskResultBlocks.tsx`), real-time tiered polling (`1.35s` active / `7s` idle), notification center, and a `weekly` / `daily` / `hourly` scheduler with periodic pending-approval reminders.
 
 ---
 
-## 4. Complete Tech Stack
+## 2. Architecture & Execution Lifecycle
 
-### Frontend (`frontend/`)
-| Technology | Version | Purpose |
-| :--- | :--- | :--- |
-| **Next.js** | `16.4.6` | App Router React framework (`cacheComponents`, `partialPrefetching`, `reactCompiler`, Turbopack) |
-| **React & React DOM** | `19.3.0` | Component UI rendering (`DashboardShell`, `TaskInputCard`, `RecentTasks`, `SchedulesPanel`) |
-| **TypeScript** | `^5` | Static type safety across API clients and task/schedule models (`src/types/task.ts`) |
-| **Tailwind CSS** | `4.3.3` | Styling via `@tailwindcss/turbopack` with warm neutral palette (`#FAF8F5`, `#F1EBE4`, `#493629`) |
-| **Lucide React** | `^1.82.0` | Dashboard icons (`Compass`, `Sparkles`, `ShieldAlert`, `CalendarClock`, etc.) |
-| **Geist Fonts** | `next/font/google` | `Geist` Sans & `Geist_Mono` typography |
-
-### Backend (`backend/`)
-| Technology | Version | Purpose |
-| :--- | :--- | :--- |
-| **Node.js (ESM)** | ES Modules | Server runtime (`"type": "module"`) |
-| **Express** | `^5.3.0` | REST API routing, JSON parsing, CORS, and centralized error middleware |
-| **Google GenAI SDK (`@google/genai`)** | `^3.6.1` | Calls Gemini (`apiVersion: "v1beta"`, default `gemini-3.1-flash-lite-preview` with automatic fallback chain) for structured JSON & tool calling |
-| **Zod** | `^4.6.7` | Schema definition, `z.toJSONSchema()` generation for Gemini, and strict runtime validation |
-| **MCP SDK (`@modelcontextprotocol/sdk`)** | `^1.32.2` | `Client` + `StdioClientTransport` + custom `McpServer` (`liveWebMcpServer.js`) |
-| **Playwright MCP (`@playwright/mcp`)** | `^0.0.86` | Headed/headless Chromium browser server exposed as MCP tools |
-| **Mongoose** | `^9.13.1` | MongoDB ODM for `Task` and `ScheduledJob` models (with automatic in-memory fallback) |
-| **CORS & dotenv** | `^2.8.6` / `^18.0.10` | Cross-origin requests from Next.js (`localhost:3000`) and `.env` configuration |
-| **Nodemon** | `^3.1.14` | Development auto-reload (`npm run dev`) |
-
----
-
-## 5. System Architecture Diagram
+### High-Level System Architecture
 
 ```mermaid
 flowchart TB
-    User["User (Web Browser)"]
+    User["User (Web UI + Mic + Speaker)"] --> NextUI["Next.js 16 Frontend (React 19, Tailwind v4)"]
+    NextUI -->|"REST + Bearer JWT"| ExpressAPI["Express 5 Backend (:5000)"]
+    NextUI -->|"WebSocket /ws/preview (Scoped Token)"| PreviewWS["browserPreviewService (CDP Frames + Highlights)"]
 
-    subgraph Frontend["Frontend - Next.js 16 + React 19 (Port 3000)"]
-        Shell["DashboardShell + 30s Active Task Polling"]
-        Input["TaskInputCard (Instruction, maxResults, Test Account)"]
-        TasksUI["RecentTasks (Plan, Run, Approval Banner, Extracted Results, Logs)"]
-        SchedUI["SchedulesPanel (Weekly / Daily / Hourly Jobs)"]
-        ApiLib["API Client (frontend/src/lib/api.ts)"]
-        Shell --> Input
-        Shell --> TasksUI
-        Shell --> SchedUI
-        Input --> ApiLib
-        TasksUI --> ApiLib
-        SchedUI --> ApiLib
-    end
+    ExpressAPI --> AuthCtrl["authController (/api/auth)"]
+    ExpressAPI --> TaskCtrl["taskController (/api/tasks)"]
+    ExpressAPI --> SchedCtrl["scheduleController (/api/schedules)"]
 
-    subgraph Backend["Backend - Express 5 REST API (Port 5000)"]
-        Routes["Routes: /api/health, /api/tasks, /api/schedules"]
-        Controllers["Controllers: taskController, scheduleController"]
+    TaskCtrl --> Orch["agentOrchestrator"]
+    Orch --> Understand["taskUnderstandingService"]
+    Orch --> Plan["taskPlannerService"]
+    Orch --> Loop["agentLoopService (Observe -> Decide -> Act -> Verify)"]
+    Orch --> Extract["dataExtractorService"]
 
-        subgraph AgentPipeline["Agent Orchestration Pipeline"]
-            Orch["agentOrchestrator.js"]
-            Understand["taskUnderstandingService.js"]
-            Plan["taskPlannerService.js"]
-            Loop["agentLoopService.js (Observe -> Decide -> Act -> Verify)"]
-            Guard["approvalService.js (assessActionRisk)"]
-            Extract["dataExtractorService.js (validateExtractedData)"]
-            Recover["recoveryService.js (withRetry & Error Classification)"]
-        end
+    Understand --> Gemini["geminiService (@google/genai + Model Fallback)"]
+    Plan --> Gemini
+    Loop --> Gemini
+    Extract --> Gemini
 
-        Scheduler["schedulerService.js (60s Interval: Due Jobs + Approval Reminders)"]
-        McpWrap["mcpClientService.js & playwrightMcpService.js"]
-        LiveTools["liveTools.js & liveWebMcpServer.js (stdio MCP)"]
+    Loop --> Approval["approvalService (HITL Risk Gate & Checklists)"]
+    Loop --> MCP["playwrightMcpService (@playwright/mcp)"]
+    Loop --> Parallel["parallelResearchService (Batch URL Worker Pool)"]
 
-        Routes --> Controllers
-        Controllers --> Orch
-        Controllers --> Scheduler
-        Controllers --> LiveTools
-        Orch --> Understand
-        Orch --> Plan
-        Orch --> Loop
-        Orch --> Extract
-        Loop --> Guard
-        Loop --> McpWrap
-        Understand --> Recover
-        Plan --> Recover
-        Loop --> Recover
-        Extract --> Recover
-        Scheduler --> Orch
-    end
+    MCP --> Chromium["Headless / Headed Chromium"]
+    Chromium --> PreviewWS
 
-    subgraph External["External Services & Storage"]
-        Gemini["Google Gemini API v1beta (gemini-3.1-flash-lite-preview + fallback)"]
-        Playwright["@playwright/mcp -> Chromium Browser"]
-        Mongo["MongoDB (Tasks & ScheduledJobs) or In-Memory Fallback"]
-        Wiki["Wikipedia OpenSearch API & Public Webpages"]
-    end
-
-    User --> Shell
-    ApiLib -->|HTTP JSON| Routes
-    Recover -->|generateContent / JSON Schema| Gemini
-    McpWrap -->|StdioClientTransport| Playwright
-    LiveTools -->|HTTP fetch| Wiki
-    Controllers --> Mongo
-    Scheduler --> Mongo
+    AuthCtrl --> DB[("MongoDB (User, Task, ScheduledJob) / In-Memory Fallback")]
+    TaskCtrl --> DB
+    SchedCtrl --> DB
+    SchedCtrl --> SchedTick["schedulerService (60s Cron + 15m Reminders)"]
 ```
 
----
-
-## 6. How It Works — Core Pipeline & Services
-
-WebPilot AI breaks browser automation into six clean, decoupled backend stages:
-
-1. **Task Understanding (`taskUnderstandingService.js`)**
-   - Sends the raw `instruction` and `preferences` to Gemini with `TaskUnderstandingSchema`.
-   - Outputs structured JSON: `goal`, `taskType` (`search | research | comparison | extraction | navigation | other`), 1–3 `searchQueries`, `entities` (`topic`, `location`, `maxResults`), and `ambiguities`.
-
-2. **AI Task Planning (`taskPlannerService.js`)**
-   - Converts the structured understanding into an ordered `TaskPlanSchema` containing:
-     - `strategy`: One-sentence execution approach.
-     - `steps`: 2–6 sequential steps (`navigate`, `search`, `inspect`, `extract`, `compare`, `interact`, `summarize`), each with `target`, `expectedOutcome`, and `requiresApproval`.
-     - `successCriteria`: Condition proving completion.
-
-3. **Observe → Decide → Act → Verify Loop (`agentLoopService.js`)**
-   - Spawns a Chromium session via `createPlaywrightMcpClient({ headless })` running `node_modules/@playwright/mcp/cli.js --browser=chromium` (or reuses the live session from `pausedBrowserSessions` when resuming after human approval).
-   - Runs up to `maxCycles = 20` (and aborts after `maxConsecutiveFailures = 3`):
-     - **Observe:** Calls `browser_snapshot` to retrieve `pageUrl`, `pageTitle`, and up to 25,000 characters of the ARIA tree (`[ref=eXX]` targets).
-     - **Decide:** Sends current observation, task plan, and prior cycles to Gemini (`AgentDecisionSchema`), masking any `testAccount.password` as `{{TEST_PASSWORD}}`. Gemini returns `decisionType` (`act`, `complete`, or `cannot_complete`), `toolName`, `actionArgs`, `requiresApproval`, and `finalSummary`.
-     - **Approval Gate (`approvalService.js`):** Before acting, `assessActionRisk()` evaluates whether the action needs human approval (e.g., checkout, payment, finish/finalize, form submit, unconfigured login). If yes, execution pauses cleanly as `pending_form_approval` with `filledFieldsPreview` and keeps the live Playwright session open in `pausedBrowserSessions`.
-     - **Act:** Filters `actionArgs` against `TOOL_ALLOWED_ARGS` (removing `null` and schema-invalid keys), substitutes `{{TEST_PASSWORD}}` at the last moment, and invokes the Playwright MCP tool (`browser_navigate`, `browser_navigate_back`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_press_key`, `browser_select_option`, `browser_wait_for`, `browser_tabs`).
-     - **Verify:** Waits briefly for navigation/SPA transitions after clicks and pre-approved actions (`waitAndObserveAfterAction`), checks post-action snapshots, and verifies login redirects/error banners before continuing. Failed actions trigger a 1-second `browser_wait_for` and attach a `recoveryHint` for the next cycle.
-
-4. **Data Extraction & Validation (`dataExtractorService.js`)**
-   - Once the loop ends with `completed`, takes the latest up to 3 page observations plus `rawSummary` and prompts Gemini against `ExtractedDataSchema`.
-   - `validateExtractedData()` trims strings, strips non-`http://`/`https://` URLs, slices `items` to `preferences.maxResults`, and enforces `totalFound === items.length`.
-
-5. **Human Approval Resolution (`agentOrchestrator.js` → `resolveTaskApproval`)**
-   - When the user clicks **Approve & Submit** or **Reject** in the dashboard (or calls `POST /api/tasks/:id/approval`):
-     - **Rejected:** Closes any paused browser session via `closePausedBrowserSession`, marks the task `failed`, saves the rejection comment, and halts.
-     - **Approved:** Logs approval, preserves `previousCycles` and unmasked `preferences`, and resumes `executeTaskWithBrowser` inside the **same live Playwright session** by executing the pre-approved `approvedAction`, verifying navigation/login success, and continuing the remaining steps.
-
-6. **Background Scheduler & Reminders (`schedulerService.js`)**
-   - Starts a 60-second background interval (`startScheduler()`).
-   - **Due Jobs:** Queries MongoDB for enabled `ScheduledJob` items where `nextRunAt <= now`, spawns a new `Task`, executes it in headless mode (`headless: true`), and computes the next run time (`hourly`, `daily`, or `weekly`).
-   - **Approval Reminders:** Scans tasks in `pending_form_approval` / `awaiting_approval` and appends reminder logs (`Reminder #N`) every `reminderIntervalMinutes` (defaults to `15` minutes).
-
----
-
-## 7. Workflows & Flowcharts
-
-### 7.1 End-to-End Task Execution & Approval Flowchart
-
-```mermaid
-flowchart TD
-    Start(["User Submits Instruction & Preferences"]) --> CreateTask["POST /api/tasks -> Status: pending"]
-    CreateTask --> Choice{"User Action"}
-
-    Choice -->|Click Plan| Orch["orchestrateTask: Understand + Plan (Gemini + Zod)"]
-    Orch -->|Success| Planned["Status: planned"]
-    Orch -->|Error| FailedPlan["Status: failed"]
-
-    Choice -->|Click Run Browser| CheckPlan{"Already Planned?"}
-    Planned -->|Click Run Browser| CheckPlan
-    CheckPlan -->|No| OrchRun["Run orchestrateTask first"]
-    OrchRun --> Running
-    CheckPlan -->|Yes| Running["Status: running -> Launch Playwright MCP Chromium"]
-
-    Running --> CycleCheck{"Cycle <= 20?"}
-    CycleCheck -->|No| MaxFail["Status: failed (Max cycles reached)"]
-    CycleCheck -->|Yes| Observe["1. OBSERVE: browser_snapshot (URL, Title, ARIA Snapshot)"]
-
-    Observe --> PreApproved{"Pre-approved Action Pending?"}
-    PreApproved -->|Yes| ActStep["3. ACT: Execute Pre-approved Tool"]
-    PreApproved -->|No| Decide["2. DECIDE: Gemini AgentDecisionSchema"]
-
-    Decide --> DecType{"decisionType?"}
-    DecType -->|complete| Extract["extractStructuredData (Zod Validated)"]
-    Extract --> Completed(["Status: completed"])
-    DecType -->|cannot_complete| BlockedFail(["Status: failed"])
-    DecType -->|act| RiskGate{"assessActionRisk: Sensitive Action?"}
-
-    RiskGate -->|Yes: Checkout / Submit / Pay / Unconfigured Auth| Pause["Save pendingApproval + filledFieldsPreview"]
-    Pause --> PendingApproval(["Status: pending_form_approval"])
-    PendingApproval --> HumanDecision{"User Approves or Rejects?"}
-    HumanDecision -->|Reject| RejectFail(["Status: failed"])
-    HumanDecision -->|Approve| Resume["Resume executeTaskWithBrowser with approvedAction"]
-    Resume --> Running
-
-    RiskGate -->|No: Safe Navigate / Search / Fill Form / Cart| ActStep
-    ActStep --> Verify["4. VERIFY: Post-action Snapshot & Diff Check"]
-    Verify --> VerifyOk{"Passed?"}
-    VerifyOk -->|Yes| ResetFail["consecutiveFailures = 0 -> Record Cycle"]
-    ResetFail --> CycleCheck
-    VerifyOk -->|No| IncFail["consecutiveFailures += 1, Wait 1s, Add recoveryHint"]
-    IncFail --> MaxConsec{"consecutiveFailures >= 3?"}
-    MaxConsec -->|Yes| ConsecFail(["Status: failed"])
-    MaxConsec -->|No| CycleCheck
-```
-
-### 7.2 Task Lifecycle State Machine
+### Task & Human-in-the-Loop (HITL) State Flow
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending : POST /api/tasks or Scheduled Job Trigger
-    pending --> planning : POST /api/tasks/:id/orchestrate or /execute
-    planning --> planned : Understanding + Plan Generated
-    planning --> failed : Gemini / Schema Error
-    planned --> running : POST /api/tasks/:id/execute
-    pending --> running : Direct /execute (auto-plans first)
-    running --> pending_form_approval : Sensitive Submit / Checkout / Auth Detected
-    running --> completed : decisionType = complete + Data Extracted
-    running --> failed : cannot_complete / 3 Consecutive Failures / 20 Cycles
-    pending_form_approval --> running : POST /api/tasks/:id/approval (approved = true)
-    pending_form_approval --> failed : POST /api/tasks/:id/approval (approved = false)
-    completed --> [*]
-    failed --> [*]
+    [*] --> pending: POST /api/tasks
+    pending --> planning: orchestrate / execute
+    planning --> planned: Plan generated
+    planned --> running: Start Agent Loop
+    running --> paused: User clicks Pause
+    paused --> running: User clicks Resume
+    running --> pending_form_approval: Pre-submit review / select_option / provide_details
+    running --> awaiting_approval: High-risk action (checkout, pay, submit, auth)
+    pending_form_approval --> running: Approved + details/docs uploaded
+    awaiting_approval --> running: User approves action
+    pending_form_approval --> stopped: User rejects or clicks Stop
+    awaiting_approval --> stopped: User rejects or clicks Stop
+    running --> stopped: User clicks Stop
+    running --> completed: Goal verified + Structured extraction
+    running --> failed: Unrecoverable error / CAPTCHA block
 ```
 
-### 7.3 Observe → Decide → Act → Verify Sequence Diagram
+### Form Automation & Missing Document Sequence
 
 ```mermaid
 sequenceDiagram
-    actor User
-    participant UI as Next.js Frontend
-    participant API as Express Backend
-    participant Gemini as Google Gemini API
-    participant MCP as Playwright MCP (Chromium)
-    participant DB as MongoDB / In-Memory Store
+    participant U as User (Browser Modal)
+    participant FE as DashboardShell
+    participant BE as Backend API & AgentLoop
+    participant PW as Playwright Chromium
 
-    User->>UI: Enter instruction + submit
-    UI->>API: POST /api/tasks
-    API->>DB: Save task (status: "pending")
-    DB-->>UI: Task created
-
-    User->>UI: Click "Run Browser"
-    UI->>API: POST /api/tasks/:id/execute
-    API->>Gemini: Understand task + Create 2-6 step plan
-    Gemini-->>API: TaskUnderstanding + TaskPlan
-    API->>DB: Update status "planned" -> "running"
-
-    API->>MCP: Connect stdio (@playwright/mcp --browser=chromium)
-    loop Up to 20 cycles
-        API->>MCP: browser_snapshot()
-        MCP-->>API: Page URL, Title, ARIA refs [eXX]
-        API->>Gemini: Decide next action (secrets masked as {{TEST_PASSWORD}})
-        Gemini-->>API: AgentDecision (act / complete / cannot_complete)
-
-        alt Sensitive action (submit / checkout / payment / auth)
-            API->>DB: Save status "pending_form_approval" + keep MCP session open
-            API-->>UI: Paused awaiting human approval
-            User->>UI: Click "Approve & Submit"
-            UI->>API: POST /api/tasks/:id/approval { approved: true }
-            API->>MCP: Reuse existing session & execute approvedAction
-            API->>MCP: Wait & browser_snapshot() (Verify navigation/login)
-        else Safe action (navigate / search / browser_fill_form / add to cart)
-            API->>MCP: callTool(toolName, resolvedArgs)
-            MCP-->>API: Tool output
-            API->>MCP: browser_snapshot() (Verify)
-            MCP-->>API: Post-action state
-        end
+    U->>FE: Submit job/form task instruction
+    FE->>BE: POST /api/tasks/:id/execute (JWT)
+    BE->>PW: Navigate & inspect page fields
+    alt Missing info or resume/document required
+        BE-->>FE: status = pending_form_approval (missingFields checklist)
+        FE-->>U: Open centered Approval/Missing Info Modal
+        U->>FE: Fill missing fields & attach PDF/DOC resume
+        FE->>BE: POST /api/auth/documents (Base64 upload -> uploads/<userId>/)
+        FE->>BE: POST /api/tasks/:id/approval (approved: true, providedDetails)
+        BE->>PW: Map {{DOC_PATH_*}} & execute browser_fill_form / browser_file_upload
     end
-
-    API->>Gemini: Extract structured items (ExtractedDataSchema)
-    Gemini-->>API: Validated items + summary
-    API->>DB: Save status "completed" + result + logs
-    API-->>UI: Return completed task
-```
-
-### 7.4 Background Scheduler & Approval Reminder Flowchart
-
-```mermaid
-flowchart TD
-    Boot(["Backend Server Starts"]) --> InitSched["startScheduler() -> setInterval every 60s"]
-    InitSched --> DbCheck{"MongoDB Connected?"}
-    DbCheck -->|No| Skip["Skip background tick"]
-    DbCheck -->|Yes| FindDue["Query ScheduledJob: enabled=true AND nextRunAt <= now"]
-
-    FindDue --> LoopJobs["For each due job not in activeRunningJobs"]
-    LoopJobs --> CreateJobTask["Create Task + Update lastRunAt, nextRunAt, lastTaskId"]
-    CreateJobTask --> RunHeadless["Run executeTaskWithBrowser (headless: true, maxCycles: 15)"]
-
-    FindDue --> CheckReminders["processPendingApprovalReminders()"]
-    CheckReminders --> QueryPending["Find Tasks in pending_form_approval / awaiting_approval"]
-    QueryPending --> ElapsedCheck{"Elapsed >= reminderIntervalMinutes (default 15m)?"}
-    ElapsedCheck -->|Yes| LogRemind["Increment reminderCount, update lastReminderAt, append log"]
-    ElapsedCheck -->|No| DoneTick["Tick complete"]
-    LogRemind --> DoneTick
-```
-
-### 7.5 Frontend UI Navigation & Polling Flow
-
-```mermaid
-flowchart LR
-    Load(["App Opens -> DashboardShell"]) --> Init["Parallel Init: checkBackendHealth, fetchTasks, fetchSchedules"]
-    Init --> HeaderBar["Header: Health Pill + Pending Approval Badge"]
-    Init --> SideNav["Sidebar Navigation"]
-
-    SideNav -->|"dashboard / new-task"| MainView["WelcomeSection + TaskInputCard + FeatureCards + RecentTasks"]
-    SideNav -->|schedules| SchedView["SchedulesPanel (Create, Run Now, Pause, Delete)"]
-    SideNav -->|task-history| HistView["Task History Header + RecentTasks"]
-    SideNav -->|"browser-activity / reports / settings"| Placeholder["Construction Placeholder + Return to Dashboard"]
-
-    Init --> ActiveCheck{"Any Task Active or Pending Approval?"}
-    ActiveCheck -->|"Yes (planning / running / pending_form_approval / awaiting_approval)"| Poll["Poll GET /api/tasks every 30s"]
-    Poll --> ActiveCheck
-    ActiveCheck -->|No| Idle["Idle (Updates on User Action)"]
+    PW-->>BE: Form populated, submit button detected
+    BE-->>FE: status = awaiting_approval (filledFieldsPreview)
+    FE-->>U: Review filled values in modal
+    U->>FE: Confirm & Approve final submission
+    FE->>BE: POST /api/tasks/:id/approval (approved: true)
+    BE->>PW: Click Submit & extract confirmation
+    BE-->>FE: status = completed + result summary
 ```
 
 ---
 
-## 8. Step-by-Step User Flow (How to Use the App)
+## 3. Tech Stack
 
-### A. Running a One-Off Browser Task
-1. Open the dashboard at `http://localhost:3000`.
-2. Confirm the top-right status pill shows **System Ready** (`GET /api/health`).
-3. In the **New Instruction** card:
-   - Choose **Max results** (`5`, `10`, `25`, or `50`).
-   - Type a natural-language task (or click one of the 4 **Example task suggestions**).
-   - *(Optional)* Click **Optional: Add Test Account Credentials** to supply a test username/password for login workflows (`allowTestAccountLogin: true`).
-4. Click **Submit Task** — the task appears in **Recent Tasks** with status `pending`.
-5. Choose how to proceed:
-   - Click **Plan** to inspect the AI-generated understanding and 2–6 step plan (`planned`) before running anything.
-   - Click **Run Browser** to launch Chromium (`headless: false`) and watch the agent execute in real time.
-
-### B. Approving or Rejecting a Paused Form / Checkout (`pending_form_approval`)
-1. When the agent fills out a form or cart and reaches a **Submit**, **Pay**, **Place Order**, or **Checkout** action, it pauses automatically.
-2. The dashboard displays:
-   - A top **Pending Approval** alert banner (`Header` pill + `DashboardShell` alert).
-   - An inline **Pending Form / Checkout Approval Required** card on the task showing the reason, `Next Action` tool, reminder count, and `Filled Form Values Preview`.
-3. Click **Approve & Submit** to let the agent execute that final action and finish extraction, or **Reject** to cancel safely (`failed`).
-4. While waiting, the frontend polls `/api/tasks` every 30 seconds, and the backend logs automatic reminders every 15 minutes (configurable via `preferences.reminderMinutes`).
-
-### C. Scheduling Weekly, Daily, or Hourly Jobs
-1. Click **Weekly Jobs** in the left sidebar.
-2. Fill in **Job Name**, **Frequency** (`weekly`, `daily`, or `hourly`), **Day** (for weekly), **Time**, **Agent Instruction**, and optional test account credentials.
-3. Click **Create Weekly Job**.
-4. Use **Run Now** to test-trigger the job immediately in the background (`headless: true`), the **Power** button to pause/resume the schedule, or the **Trash** icon to delete it.
+| Layer | Technology | Version / Details |
+| :--- | :--- | :--- |
+| **Frontend Framework** | Next.js (App Router) + React | `next@16.4.6`, `react@19.3.0`, `react-dom@19.3.0` |
+| **Styling & UI** | Tailwind CSS v4 + shadcn + Lucide | `tailwindcss@4.3.3`, `shadcn@^4.23.1`, `@base-ui/react`, `lucide-react@^1.82.0` |
+| **Voice I/O (Frontend)** | Web Speech Synthesis + MediaRecorder | `window.speechSynthesis` TTS (`voiceNarration.ts`) + mic upload to Gemini |
+| **Backend Runtime** | Node.js ESM + Express 5 | `express@^5.3.0`, `cors@^2.8.6`, `dotenv@^18.0.10` |
+| **LLM & Tooling** | Google Gemini SDK | `@google/genai@^3.6.1` (auto fallback across Flash models) |
+| **Browser Automation** | Playwright MCP + Playwright | `@playwright/mcp@^0.0.86`, `@modelcontextprotocol/sdk@^1.32.2` |
+| **Live Preview Stream** | WebSocket (`ws`) + CDP Snapshots | `/ws/preview` upgrade endpoint on Express HTTP server |
+| **Validation & Database** | Zod + Mongoose | `zod@^4.6.7`, `mongoose@^9.13.1` (with graceful in-memory store fallback) |
 
 ---
 
-## 9. Installation & Setup Guide
+## 4. Prerequisites & Environment Variables
 
 ### Prerequisites
-- **Node.js** (v18+ or v20+ recommended; ES modules & built-in `fetch` / `crypto.randomUUID` are used)
-- **npm**
-- **Google Gemini API Key** (from Google AI Studio)
-- **MongoDB** *(Optional)* — If `MONGODB_URI` is omitted or unreachable, the backend automatically falls back to an in-memory store for tasks and schedules.
+- **Node.js** `20+` (Docker image uses `node:22-bookworm-slim`) and **npm**
+- **Google Gemini API Key** (`GEMINI_API_KEY`)
+- **MongoDB** (local instance or MongoDB Atlas URI — optional for basic task execution since `db.js` falls back cleanly to in-memory storage, though **required** for persistent accounts, saved profiles, and automated `schedulerService.js` background ticks)
+- **Chromium** (installed via Playwright for `@playwright/mcp`)
 
-### 1. Clone the Repository
-```bash
-git clone https://github.com/ValayaDase/WebpilotAi.git
-cd WebpilotAi
-```
+### Backend Environment (`backend/.env`)
 
-### 2. Configure & Start the Backend
+> Create `backend/.env` manually in the `backend/` folder (no template `.env.example` ships in `backend/`).
+
+| Variable | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `GEMINI_API_KEY` | **Yes** | — | Google Gemini API key used by planning, agent decisions, extraction, and voice interpretation. |
+| `GEMINI_MODEL` | No | `gemini-3.1-flash-lite-preview` | Primary Gemini model (falls back automatically to `gemini-3-flash-preview`, `gemini-2.5-flash-lite`, `gemini-4-hydrogen`). |
+| `PORT` | No | `5000` | HTTP + WebSocket port for Express server. |
+| `FRONTEND_URL` | No | `http://localhost:3000` | Allowed CORS & WebSocket origin(s); supports comma-separated URLs via `origins.js`. |
+| `MONGODB_URI` | Recommended | `""` (in-memory fallback) | MongoDB connection string (`15000ms` server selection timeout). |
+| `AUTH_SECRET` | Recommended | Derived fallback | Secret used to sign HMAC-SHA256 JWT tokens (`7d` expiry). Set a strong random string in production. |
+
+### Frontend Environment (`frontend/.env.local`)
+
+Copy [`frontend/.env.example`](frontend/.env.example) to `frontend/.env.local`:
+
+| Variable | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `NEXT_PUBLIC_API_URL` | No | `http://localhost:5000` | Base URL for backend REST API and derived `ws://` / `wss://` preview connections. |
+
+---
+
+## 5. Installation & Running Locally
+
+### 1. Backend Setup
+
 ```bash
 cd backend
 npm install
+npx playwright install chromium
 ```
 
-Create a `backend/.env` file:
+Create `backend/.env` with your keys:
+
 ```env
 PORT=5000
 FRONTEND_URL=http://localhost:3000
-
-# Optional: Remove or leave blank to use the built-in in-memory store
 MONGODB_URI=mongodb://localhost:27017/webpilot-ai
-
-# Required: Google Gemini API configuration
 GEMINI_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=gemini-3.1-flash-lite-preview
+AUTH_SECRET=replace_with_a_long_random_secret
 ```
 
-Start the backend server:
+Start the backend:
+
 ```bash
-# Development (with nodemon auto-reload)
+# Development (auto-reload with nodemon)
 npm run dev
 
 # Production
 npm start
-```
-The backend will listen at `http://localhost:5000`.
 
-### 3. Configure & Start the Frontend
+# Verify JS syntax across backend/src
+Get-ChildItem -Recurse -Filter *.js backend/src | ForEach-Object { node --check $_.FullName }
+```
+
+### 2. Frontend Setup
+
 Open a second terminal:
+
 ```bash
 cd frontend
 npm install
 ```
 
-*(Optional)* Create `frontend/.env.local` if your backend runs on a non-default URL:
+Create `frontend/.env.local` (or copy `frontend/.env.example`):
+
 ```env
 NEXT_PUBLIC_API_URL=http://localhost:5000
 ```
 
-Start the frontend server:
+Start the frontend:
+
 ```bash
 # Development
 npm run dev
 
-# Production build & start
+# Type-check, Lint & Production Build
+npx tsc --noEmit
+npm run lint
 npm run build
 npm start
-
-# Lint check
-npm run lint
 ```
-Open `http://localhost:3000` in your browser.
+
+Open **`http://localhost:3000`** in your browser, create an account (or log in), configure your **Saved Basic Details** / **AI Voice Narration** in **Settings**, and launch tasks from the **Tasks** tab.
 
 ---
 
-## 10. REST API Reference
+## 6. Docker Support (Backend)
+
+[`backend/Dockerfile`](backend/Dockerfile) packages the Express server along with `@playwright/mcp`'s exact Chromium revision and Linux shared dependencies:
+
+```bash
+cd backend
+docker build -t webpilot-backend .
+docker run --rm -p 5000:5000 --env-file .env webpilot-backend
+```
+
+Key container details:
+- Base image: `node:22-bookworm-slim`
+- `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`
+- Installs Chromium OS deps via `npx playwright install --with-deps chromium`
+- Ensures `/app/uploads` exists and exposes port `5000`.
+
+---
+
+## 7. REST API & WebSocket Reference
 
 Base URL: `http://localhost:5000`
 
 ### Health Endpoints (`/api/health`)
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/health` | Checks if the Express server is running (`status: "healthy"`). |
-| `GET` | `/api/health/ai` | Tests live connectivity to Google Gemini using `GEMINI_API_KEY`. |
 
-### Task & Agent Endpoints (`/api/tasks`)
+| Method | Endpoint | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/health` | Public | Returns `{ success: true, message: "WebPilot backend is running", status: "healthy" }`. |
+| `GET` | `/api/health/ai` | Public | Sends a live prompt to Gemini to verify `GEMINI_API_KEY` & model availability. |
+
+### Authentication, Profile & Documents (`/api/auth`)
+
+| Method | Endpoint | Auth | Body | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/auth/register` | Public | `{ name, email, password }` | Registers a new user (min 2-char name, valid email, 6+ char password) and returns JWT + user profile. |
+| `POST` | `/api/auth/login` | Public | `{ email, password }` | Authenticates credentials with `scrypt` and returns JWT + user profile. |
+| `GET` | `/api/auth/me` | Bearer | — | Returns the authenticated user's profile (`req.user`). |
+| `PUT` | `/api/auth/profile` | Bearer | `{ fullName?, email?, phone?, address?, location?, age?, professionalLink?, portfolioOrResumeUrl?, experienceSummary? }` | Updates the user's Saved Basic Profile fields. |
+| `POST` | `/api/auth/documents` | Bearer | `{ fileName, mimeType?, dataBase64, saveToProfile? }` | Uploads a Base64-encoded document (`.pdf`, `.doc`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`, max 5 MB) to `backend/uploads/<userId>/`. |
+
+### Tasks, Execution, HITL Approval & Voice (`/api/tasks`)
+
+> All `/api/tasks/*` endpoints require `Authorization: Bearer <token>` **except** `GET /api/tasks/:id/preview-snapshot`, which uses a short-lived scoped preview token (`?token=...`).
+
 | Method | Endpoint | Body / Params | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/tasks` | `{ instruction, preferences? }` | Creates a new `pending` task. |
-| `GET` | `/api/tasks` | — | Lists all tasks ordered newest to oldest. |
-| `GET` | `/api/tasks/pending-approvals` | — | Lists tasks waiting in `pending_form_approval` or `awaiting_approval`. |
-| `GET` | `/api/tasks/:id` | `id` (`task_...`) | Returns full task details, plan, extracted data, and logs. |
-| `POST` | `/api/tasks/:id/orchestrate` | `id` | Runs Understanding + Planning (`planning` → `planned`). |
-| `POST` | `/api/tasks/:id/execute` | `{ headless?: boolean }` | Plans (if needed) and runs the browser agent loop + extraction. |
-| `POST` | `/api/tasks/:id/approval` | `{ approved: boolean, comment?: string, headless?: boolean }` | Approves (resumes execution) or rejects a paused task. |
+| `POST` | `/api/tasks` | `{ instruction, preferences? }` | Creates a new `pending` task scoped to the logged-in user. |
+| `GET` | `/api/tasks` | — | Lists all tasks owned by the current user (newest first). |
+| `GET` | `/api/tasks/pending-approvals` | — | Lists current user's tasks in `pending_form_approval` or `awaiting_approval`. |
+| `GET` | `/api/tasks/:id` | `:id` (`task_...`) | Returns full task state, plan, progress, cycles, extracted data, and masked logs. |
+| `POST` | `/api/tasks/:id/orchestrate` | `:id` | Runs Task Understanding + Planning (`planning` -> `planned`). |
+| `POST` | `/api/tasks/:id/execute` | `{ headless?: boolean }` | Plans (if needed) and runs the browser agent loop + structured extraction. |
+| `POST` | `/api/tasks/:id/approval` | `{ approved: boolean, comment?, selectedOptionId?, providedDetails?, headless? }` | Submits option selection, missing profile details/documents, or final submit/checkout approval/rejection. |
+| `POST` | `/api/tasks/:id/pause` | `:id` | Requests mid-run pause (`paused` state). |
+| `POST` | `/api/tasks/:id/resume` | `{ headless?: boolean }` | Resumes a paused task (`running` state). |
+| `POST` | `/api/tasks/:id/stop` | `:id` | Cancels an active or paused task cleanly (`stopped` state). |
+| `POST` | `/api/tasks/:id/preview-token` | `:id` | Issues a scoped preview token (`?token=...`) for `/ws/preview` and snapshot polling. |
+| `GET` | `/api/tasks/:id/preview-snapshot` | `?token=...` | Returns the latest captured preview screenshot & metadata for fallback polling. |
+| `POST` | `/api/tasks/voice/interpret` | `{ transcriptText?, audioBase64?, mimeType? }` | Transcribes/interprets Marathi, Hindi, English, or code-mixed speech into editable English instructions. |
 
-### Developer, MCP & Diagnostic Task Endpoints (`/api/tasks`)
+### Developer & Diagnostic Task Endpoints (`/api/tasks`, Bearer Auth)
+
 | Method | Endpoint | Body | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/tasks/understand` | `{ instruction, preferences? }` | Standalone Task Understanding preview without saving a task. |
-| `POST` | `/api/tasks/plan` | `{ instruction, preferences? }` | Standalone Understanding + Plan preview without saving a task. |
-| `POST` | `/api/tasks/extract` | `{ instruction, url?, content?, preferences? }` | Fetches `url` (or reads `content`) and returns Zod-validated structured items. |
-| `POST` | `/api/tasks/test-tools` | `{ instruction }` | Tests Gemini function calling using `liveTools.js` (`search_wikipedia`, `fetch_webpage`, `get_saved_tasks`). |
-| `POST` | `/api/tasks/test-mcp` | `{ instruction }` | Spawns custom `liveWebMcpServer.js` over stdio and runs Gemini tool calling via MCP. |
-| `GET` | `/api/tasks/playwright-tools` | — | Lists all tools exposed by `@playwright/mcp`. |
+| `POST` | `/api/tasks/understand` | `{ instruction, preferences? }` | Previews `TaskUnderstandingSchema` output without saving a task. |
+| `POST` | `/api/tasks/plan` | `{ instruction, preferences? }` | Previews Understanding + `TaskPlanSchema` without saving a task. |
+| `POST` | `/api/tasks/extract` | `{ instruction, url?, content?, preferences? }` | Extracts structured items validated against `ExtractedDataSchema`. |
+| `POST` | `/api/tasks/test-tools` | `{ instruction }` | Tests Gemini function calling against `liveTools.js`. |
+| `POST` | `/api/tasks/test-mcp` | `{ instruction }` | Spawns custom `liveWebMcpServer.js` over stdio and tests MCP tools. |
+| `GET` | `/api/tasks/playwright-tools` | — | Lists tool definitions registered by `@playwright/mcp`. |
 | `POST` | `/api/tasks/test-playwright` | `{ url?, headless? }` | Navigates to a URL via Playwright MCP and returns a snapshot preview. |
-| `POST` | `/api/tasks/automate` | `{ instruction, headless? }` | Runs `runBrowserAutomation` with Gemini function calling + safe Playwright MCP tools. |
+| `POST` | `/api/tasks/automate` | `{ instruction, headless? }` | Runs standalone `runBrowserAutomation` via Playwright MCP. |
 
-### Scheduled Job Endpoints (`/api/schedules`)
+### Scheduled Jobs (`/api/schedules`, Bearer Auth)
+
 | Method | Endpoint | Body | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/schedules` | — | Lists all configured scheduled jobs. |
-| `POST` | `/api/schedules` | `{ name, instruction, frequency, dayOfWeek, timeOfDay, headless?, preferences? }` | Creates a `weekly`, `daily`, or `hourly` scheduled workflow. |
-| `PATCH` | `/api/schedules/:id` | `{ enabled?, headless? }` | Pauses/enables a schedule or toggles headless mode. |
+| `GET` | `/api/schedules` | — | Lists all scheduled jobs belonging to the authenticated user. |
+| `POST` | `/api/schedules` | `{ name, instruction, frequency, dayOfWeek?, timeOfDay?, headless?, preferences? }` | Creates a `weekly`, `daily`, or `hourly` job. |
+| `PATCH` | `/api/schedules/:id` | `{ enabled?, headless?, ... }` | Enables/pauses a schedule or toggles headless mode. |
 | `DELETE` | `/api/schedules/:id` | — | Deletes a scheduled job. |
-| `POST` | `/api/schedules/:id/run-now` | `{ wait?: boolean }` | Triggers a scheduled job immediately (background by default). |
+| `POST` | `/api/schedules/:id/run-now` | `{ wait?: boolean }` | Triggers a scheduled job immediately (background execution by default). |
+
+### Live Browser Preview WebSocket (`/ws/preview`)
+- **Upgrade URL:** `ws://localhost:5000/ws/preview?taskId=<taskId>&token=<previewToken>`
+- **Security:** Validates request `Origin` against `FRONTEND_URL` (`origins.js`) and verifies the task-scoped cryptographic preview token. Includes `25s` WebSocket ping/pong heartbeats and auto-redacts sensitive query parameters (`token`, `code`, `password`, `api_key`, `jwt`, etc.) from streamed URLs via `sanitizePreviewUrl`.
 
 ---
 
-## 11. Data Models & Zod Schemas
+## 8. Data Models & Zod Structured Schemas
 
-### MongoDB / API Models (`backend/src/models/`)
-- **`Task` (`Task.js`):**
-  - `taskId` (`String`, unique, exposed as `id` in JSON), `instruction` (`String`), `status` (`pending | planning | planned | running | pending_form_approval | awaiting_approval | completed | failed`), `preferences` (`Mixed`), `understanding` (`Mixed`), `plan` (`Mixed`), `result` (`Mixed`), `pendingApproval` (`Mixed`), `logs` (`[{ message, timestamp }]`), `error` (`String | null`), `createdAt`, `updatedAt`.
-- **`ScheduledJob` (`ScheduledJob.js`):**
-  - `jobId` (`String`, unique, exposed as `id` in JSON), `name` (`String`), `instruction` (`String`), `preferences` (`Mixed`), `frequency` (`weekly | daily | hourly`), `dayOfWeek` (`0-6`, default `1`), `timeOfDay` (`"HH:MM"`, default `"09:00"`), `enabled` (`Boolean`, default `true`), `headless` (`Boolean`, default `true`), `lastRunAt`, `nextRunAt`, `lastTaskId`, `createdAt`, `updatedAt`.
+### Mongoose Models (`backend/src/models/`)
 
-### Gemini Structured Output Schemas (`backend/src/schemas/taskSchemas.js`)
-| Schema | Used By | Output Fields |
+- **`User` (`User.js`):** `userId` (`usr_...`), `name`, `email` (unique), `passwordHash`, `profile` (`fullName`, `email`, `phone`, `address`, `location`, `age`, `professionalLink`, `portfolioOrResumeUrl`, `experienceSummary`, `resumeDocument`), timestamps.
+- **`Task` (`Task.js`):** `taskId` (`task_...`), `userId`, `instruction`, `status` (`pending | planning | planned | running | paused | pending_form_approval | awaiting_approval | completed | stopped | failed`), `preferences` (credentials/doc paths masked in JSON), `understanding`, `plan`, `result`, `pendingApproval`, `progress`, `logs`, `error`, timestamps.
+- **`ScheduledJob` (`ScheduledJob.js`):** `jobId` (`job_...`), `userId`, `name`, `instruction`, `preferences`, `frequency` (`weekly | daily | hourly`), `dayOfWeek` (`0–6`), `timeOfDay` (`"HH:MM"`), `enabled`, `headless`, `lastRunAt`, `nextRunAt`, `lastTaskId`, timestamps.
+
+### Zod Output Schemas (`backend/src/schemas/taskSchemas.js`)
+
+| Schema | Purpose | Key Output Fields |
 | :--- | :--- | :--- |
-| `TaskUnderstandingSchema` | `taskUnderstandingService.js` | `goal`, `taskType`, `searchQueries` (1–3), `entities` (`topic`, `location`, `maxResults`), `ambiguities` |
-| `TaskPlanSchema` | `taskPlannerService.js` | `strategy`, `steps` (2–6 `PlanStepSchema` objects with `stepNumber`, `actionType`, `description`, `target`, `expectedOutcome`, `requiresApproval`), `successCriteria` |
-| `AgentDecisionSchema` | `agentLoopService.js` | `thought`, `decisionType` (`act \| complete \| cannot_complete`), `toolName`, `actionArgs`, `finalSummary`, `requiresApproval` |
-| `ExtractedDataSchema` | `dataExtractorService.js` | `summary`, `items` (`title`, `subtitle`, `locationOrContext`, `details`, `sourceUrl`), `totalFound`, `confidenceNote` |
-
-### Sample Task Creation Request (`POST /api/tasks`)
-```json
-{
-  "instruction": "Find React developer internships in Mumbai.",
-  "preferences": {
-    "maxResults": 10
-  }
-}
-```
+| `TaskUnderstandingSchema` | Intent classification | `goal`, `taskType`, `workflowMode`, `requiresMultipleSites`, `requiresComparison`, `requiresApplicationOrForm`, `searchQueries` (1–5), `comparisonCriteria`, `requiredUserFields`, `entities`, `ambiguities` |
+| `TaskPlanSchema` | Multi-step execution plan | `strategy`, `steps` (2–8 `PlanStepSchema` items with `requiresApproval`), `successCriteria` |
+| `AgentDecisionSchema` | Step-by-step agent loop | `thought`, `decisionType` (`act \| request_user_input \| complete \| cannot_complete`), `toolName`, `actionArgs`, `userPromptType` (`select_option \| provide_details`), `candidateOptions`, `missingFields` (`MissingFieldSchema` incl. `fieldType: "file"`), `finalSummary`, `requiresApproval` |
+| `ExtractedDataSchema` | Verified final results | `resultMode` (`comparison \| application \| general`), `summary`, `optionColumnLabel`, `comparisonColumns`, `items`, `totalFound`, `comparisonMetrics`, `applicationReport`, `unavailableOrUnverifiedNotes`, `confidenceNote` |
+| `VoiceInterpretationSchema` | Speech transcription & translation | `detectedLanguage`, `originalTranscription`, `englishInstruction`, `preservedConstraints` |
 
 ---
 
-## 12. Security, Safety Guardrails & Error Recovery
+## 9. Security, Safety Guardrails & Privacy
 
 - **Human-in-the-Loop Risk Gate (`approvalService.js`):**
-  - Allows `browser_fill_form` to populate inputs automatically so the user can inspect `filledFieldsPreview` before submission.
-  - Always pauses for approval when detecting keywords such as `checkout`, `place order`, `complete order`, `complete purchase`, `pay now`, `payment`, `purchase`, `buy now`, `confirm order`, `submit`, `apply now`, `confirm`, `send application`, `register`, `delete account`, `bank transfer`, `finish`, `finalize`, or `Enter` key submissions outside search/allowed auth.
-  - Pauses on authentication actions (`sign in`, `log in`, `login`, `password`, `otp`, `create account`) unless `preferences.allowTestAccountLogin` or `preferences.testAccount` is explicitly configured.
-- **Credential & Secret Masking:**
-  - `testAccount.password` is **never** sent to Gemini prompts — Gemini only sees `"Available in environment/secret placeholder \"{{TEST_PASSWORD}}\""`.
-  - Actual passwords are substituted only inside `executeBrowserAction` right before passing args to Playwright MCP.
-  - Cycle records, `pendingApproval.action.args`, and Mongoose `toJSON()` outputs mask passwords as `***`.
-- **URL Sanitization:**
-  - `validateExtractedData` validates every extracted `sourceUrl` via `new URL()` and drops anything that is not `http:` or `https:`.
-- **Transient Retry & Automatic Model Fallback (`recoveryService.js` + `geminiService.js`):**
-  - `withRetry` retries transient `502`, `503`, `504`, network errors (`ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND`, `fetch failed`), and short `429` rate limits (`retryDelay <= 5s`).
-  - If a model hits a `429` rate/quota limit or `404` unavailability, `geminiService.js` puts that model in a temporary cooldown (`60s` for `429`, `1h` for `404`) and automatically falls back across `gemini-3.1-flash-lite-preview` → `gemini-3-flash-preview` → `gemini-2.5-flash-lite` → `gemini-4-hydrogen`.
+  - Allows `browser_fill_form` to prefill forms so users inspect `filledFieldsPreview` before final action.
+  - Automatically pauses in `awaiting_approval` on destructive or financial/submission actions (`checkout`, `place order`, `complete order`, `pay now`, `payment`, `purchase`, `buy now`, `confirm order`, `submit`, `apply now`, `confirm`, `send application`, `register`, `delete account`, `bank transfer`, `finish`, `finalize`, or form `Enter` submissions).
+  - Enforces a strict rule prohibiting job/internship applications from substituting generic "Contact Us" / inquiry forms.
+  - Never attempts to bypass CAPTCHAs, Cloudflare Turnstile, or anti-bot gates (`parallelResearchService.js` + `agentLoopService.js`); reports blocks cleanly for human handling.
+- **Credential & Document Path Masking:**
+  - Site login passwords are never sent in Gemini prompts—Gemini only sees `{{TEST_PASSWORD}}` / `{{TEST_PASSWORD_N}}`, and real values are substituted right inside browser execution and scrubbed to `***` in stored cycle records, `pendingApproval`, and `Task.toJSON()`.
+  - Uploaded file paths stay server-side under `backend/uploads/<userId>/`; Gemini sees `{{DOC_PATH_<KEY>}}` placeholders resolved only at `browser_file_upload` execution time.
+- **Account Authentication & Scoping:**
+  - Passwords hashed with Node `crypto.scrypt` + per-user random salt; stateless HMAC-SHA256 JWT verified on `/api/tasks`, `/api/schedules`, `/api/auth/me`, `/api/auth/profile`, and `/api/auth/documents`.
+- **Transient Retry & Model Fallback (`recoveryService.js`, `geminiService.js`):**
+  - Retries `502`/`503`/`504`, transient network disconnects (`ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND`, `fetch failed`), and short `429` delays.
+  - Places `429` models on a `60s` cooldown (`1h` for `404`) and falls back automatically across `gemini-3.1-flash-lite-preview` -> `gemini-3-flash-preview` -> `gemini-2.5-flash-lite` -> `gemini-4-hydrogen`.
 
 ---
 
-## 13. Project Directory Structure
+## 10. Project Directory Structure
 
 ```text
-WebpilotAi/
+webpilot-ai/
 ├── README.md
 ├── backend/
+│   ├── Dockerfile
 │   ├── package.json
-│   ├── .env                          # Local environment secrets (not committed)
 │   └── src/
-│       ├── server.js                 # Express app, CORS, route mounting, DB + scheduler boot
+│       ├── server.js                           # Express 5 + WebSocket upgrade + DB + scheduler boot
 │       ├── config/
-│       │   └── db.js                 # MongoDB connection with graceful in-memory fallback
+│       │   ├── db.js                           # MongoDB connect with in-memory fallback
+│       │   └── origins.js                      # Allowed frontend CORS / WS origin parser
+│       ├── middleware/
+│       │   └── authMiddleware.js               # Bearer JWT authentication guard
 │       ├── models/
-│       │   ├── Task.js               # Mongoose Task schema & password-masking toJSON
-│       │   └── ScheduledJob.js       # Mongoose ScheduledJob schema (weekly/daily/hourly)
+│       │   ├── User.js                         # Account credentials & Saved Basic Profile
+│       │   ├── Task.js                         # Task lifecycle, logs, approvals & password masking
+│       │   └── ScheduledJob.js                 # Weekly / daily / hourly recurring schedules
 │       ├── schemas/
-│       │   └── taskSchemas.js        # Zod schemas (Understanding, Plan, Decision, Extraction)
+│       │   └── taskSchemas.js                  # Zod schemas for understanding, plan, loop, extraction, voice
 │       ├── routes/
-│       │   ├── healthRoutes.js       # /api/health & /api/health/ai
-│       │   ├── taskRoutes.js         # /api/tasks/* routes
-│       │   └── scheduleRoutes.js     # /api/schedules/* routes
+│       │   ├── authRoutes.js                   # /api/auth/*
+│       │   ├── healthRoutes.js                 # /api/health/*
+│       │   ├── taskRoutes.js                   # /api/tasks/* & preview-snapshot
+│       │   └── scheduleRoutes.js               # /api/schedules/*
 │       ├── controllers/
-│       │   ├── taskController.js     # Task CRUD, orchestration, execution, approval & MCP tests
-│       │   └── scheduleController.js # Schedule CRUD & manual trigger handlers
+│       │   ├── authController.js
+│       │   ├── taskController.js
+│       │   └── scheduleController.js
 │       ├── services/
-│       │   ├── geminiService.js      # Gemini SDK wrapper (text, structured JSON, runWithTools)
-│       │   ├── taskUnderstandingService.js
-│       │   ├── taskPlannerService.js
-│       │   ├── agentOrchestrator.js  # Lifecycle orchestration, browser execution & approval resume
-│       │   ├── agentLoopService.js   # Observe -> Decide -> Act -> Verify loop (max 20 cycles)
-│       │   ├── approvalService.js    # Risk assessment & HITL submit/checkout/auth guard
-│       │   ├── dataExtractorService.js
-│       │   ├── recoveryService.js    # Retry backoff & error classification
-│       │   ├── schedulerService.js   # 60s background job runner & approval reminder logger
-│       │   ├── mcpClientService.js   # Generic stdio MCP client + Gemini schema adapter
-│       │   ├── playwrightMcpService.js
-│       │   └── browserAutomationService.js
+│       │   ├── authService.js                  # scrypt hashing, JWT sign/verify, profile updates
+│       │   ├── documentService.js              # User-scoped resume/document upload validation & storage
+│       │   ├── geminiService.js                # Gemini SDK wrapper + retry & 429/404 model fallback
+│       │   ├── taskUnderstandingService.js     # Instruction intent & entity classification
+│       │   ├── taskPlannerService.js           # Step-by-step plan builder
+│       │   ├── agentOrchestrator.js            # End-to-end task run, pause/resume/stop & HITL resume
+│       │   ├── agentLoopService.js             # Observe -> Decide -> Act -> Verify Playwright loop
+│       │   ├── approvalService.js              # Risk gate, pre-submit check & anti-misrouting guard
+│       │   ├── browserPreviewService.js        # CDP screenshot/highlight streaming over /ws/preview
+│       │   ├── browserAutomationService.js     # Standalone Playwright MCP automation helper
+│       │   ├── dataExtractorService.js         # Evidence-grounded structured comparison/report extractor
+│       │   ├── parallelResearchService.js      # Concurrent headless Playwright pool for multi-URL research
+│       │   ├── playwrightMcpService.js         # @playwright/mcp client wrapper & CDP discovery
+│       │   ├── mcpClientService.js             # Generic stdio MCP client + Gemini schema adapter
+│       │   ├── recoveryService.js              # Backoff retry & error categorization
+│       │   ├── schedulerService.js             # 60s recurring job runner & 15m approval reminder ticks
+│       │   └── voiceService.js                 # Multilingual speech interpretation & English translation
 │       ├── mcp/
-│       │   └── liveWebMcpServer.js   # Custom stdio MCP server (search_wikipedia, fetch_webpage)
+│       │   └── liveWebMcpServer.js             # Custom stdio MCP test server
 │       └── tools/
-│           └── liveTools.js          # Direct Gemini tools (+ get_saved_tasks)
+│           └── liveTools.js                    # Direct Gemini function-calling test tools
 └── frontend/
-    ├── package.json
+    ├── .env.example
     ├── next.config.ts
+    ├── package.json
     ├── tsconfig.json
     └── src/
         ├── app/
-        │   ├── globals.css           # Tailwind v4 theme variables & warm palette
-        │   ├── layout.tsx            # Root layout & Geist fonts
-        │   └── page.tsx              # Entry page rendering DashboardShell
+        │   ├── globals.css                     # Tailwind v4 warm cream/brown tactile theme
+        │   ├── icon.svg                        # Animated geometric browser-compass SVG brand icon
+        │   ├── layout.tsx                      # Root layout & Geist fonts
+        │   └── page.tsx                        # Main entrypoint rendering DashboardShell
         ├── types/
-        │   └── task.ts               # TypeScript interfaces for Tasks, Approvals & Schedules
+        │   └── task.ts                         # TypeScript contracts (User, Task, Approval, Schedule)
         ├── lib/
-        │   └── api.ts                # Typed fetch wrapper for backend REST API
+        │   ├── api.ts                          # Typed REST API client + Bearer auth headers
+        │   ├── utils.ts                        # Tailwind class merge utilities
+        │   └── voiceNarration.ts               # Sanitized Web Speech API TTS helper
         └── components/
-            ├── DashboardShell.tsx    # Main app shell, state management & 30s polling
-            ├── Sidebar.tsx           # Collapsible responsive navigation sidebar
-            ├── Header.tsx            # Top bar with health indicator & pending approval badge
-            ├── WelcomeSection.tsx    # Hero greeting
-            ├── TaskInputCard.tsx     # Instruction form, maxResults, test credentials & suggestions
-            ├── FeatureCards.tsx      # Platform capability preview cards
-            ├── RecentTasks.tsx       # Task list, Plan/Run actions, Approval UI, Results & Logs
-            └── SchedulesPanel.tsx    # Weekly/daily/hourly job creation & management UI
+            ├── DashboardShell.tsx              # Auth gate, centered HITL/missing-info modal, polling, TTS hooks
+            ├── Sidebar.tsx                     # Collapsible navigation (Dashboard, Tasks, Schedules, Settings)
+            ├── Header.tsx                      # Top bar with live status, notifications & voice indicator
+            ├── WebPilotLogo.tsx                # Orbiting compass geometric SVG logo
+            ├── WelcomeSection.tsx              # Hero greeting banner
+            ├── DashboardAnalytics.tsx          # 7-day bar chart, status donut chart, KPIs & quick CTA
+            ├── TaskInputCard.tsx               # Prompt composer, voice mic, saved-profile tip, multi-site logins
+            ├── ActiveTaskSection.tsx           # Running task progress banner + Pause/Resume/Stop controls
+            ├── LiveBrowserPreview.tsx          # WebSocket live Chromium viewport + element highlight overlays
+            ├── RecentTasks.tsx                 # Task history, status filters & quick actions
+            ├── TaskDetailsView.tsx             # Full step timeline, cycle history & logs inspector
+            ├── TaskResultBlocks.tsx            # Dynamic comparison tables, metrics & application reports
+            ├── SchedulesPanel.tsx              # Weekly / daily / hourly schedule manager
+            ├── SettingsPanel.tsx               # Browser toggles, AI Voice Narration switch, Saved Basic Details
+            ├── AuthModal.tsx                   # Sign In / Create Account modal
+            ├── NotificationCenter.tsx          # Pending approval & completion notification drawer
+            ├── FeatureCards.tsx                # Platform capability highlights
+            └── taskUiHelpers.ts                # Status colors, date formatters & progress helpers
 ```
 
 ---
 
-## 14. Troubleshooting Guide
+## 11. Troubleshooting Guide
 
 | Issue | Likely Cause | Fix |
 | :--- | :--- | :--- |
-| **Header shows `Backend Offline`** | Backend is not running on port `5000`, or `FRONTEND_URL` / `NEXT_PUBLIC_API_URL` mismatch | Start `backend` (`npm run dev`), check `NEXT_PUBLIC_API_URL` in `frontend/.env.local`, and ensure `FRONTEND_URL` in `backend/.env` matches the frontend origin (`http://localhost:3000`). |
-| **`GEMINI_API_KEY is not configured in backend/.env.`** | Missing or empty `GEMINI_API_KEY` | Add a valid Gemini API key to `backend/.env` and restart the backend server. |
-| **HTTP `429` / `RESOURCE_EXHAUSTED` error** | Gemini API quota or per-minute rate limit exceeded | Automatic fallback handles single-model limits; if all models hit quota, wait before retrying or update `GEMINI_MODEL` / `GEMINI_API_KEY` in `backend/.env` (default `gemini-3.1-flash-lite-preview`). |
-| **Data resets when backend restarts** | `MONGODB_URI` is not set or MongoDB connection timed out (`5000ms`), so in-memory fallback is active | Start MongoDB locally or configure a valid `MONGODB_URI` in `backend/.env`. |
-| **Playwright browser fails to launch** | Chromium binary for Playwright is missing or blocked in the environment | Ensure `@playwright/mcp` dependencies and Playwright Chromium browser binaries are installed (`npx playwright install chromium` inside `backend/` if needed). |
-
----
-
-## 15. Current Limitations & Roadmap Notes
-
-- **Sidebar Preview Tabs:** In `DashboardShell.tsx`, the **Browser Activity**, **Reports**, and **Settings** navigation views currently display informational placeholder panels directing users to **Recent Tasks → Details** for cycle logs and extracted data.
-- **In-Memory Scheduler Mode:** While task creation, planning, execution, and schedule CRUD all work without MongoDB, the 60-second background job/reminder tick (`checkDueJobs`) and automatic background execution of scheduled jobs require an active `MONGODB_URI` connection (`schedulerService.js`).
-- **Automated Tests:** `backend/package.json` currently uses the default placeholder `"test"` script (`no test specified`), and verification is performed via the API endpoints and frontend lint/build checks.
-
+| **Header shows `Backend Offline`** | Backend server isn't running on port `5000`, or `FRONTEND_URL` / `NEXT_PUBLIC_API_URL` mismatch | Run `npm run dev` inside `backend/`, verify `NEXT_PUBLIC_API_URL` in `frontend/.env.local`, and ensure `FRONTEND_URL` in `backend/.env` matches `http://localhost:3000`. |
+| **`GEMINI_API_KEY is not configured`** | Missing or empty `GEMINI_API_KEY` in `backend/.env` | Add a valid Gemini API key to `backend/.env` and restart the backend server. |
+| **Live Browser Preview stays blank or disconnected** | Missing/expired preview token or origin rejected by `/ws/preview` | Verify `FRONTEND_URL` matches your browser origin (no trailing slash mismatch) and check backend logs for Playwright/CDP launch output. |
+| **Tasks / Profile reset after backend restart** | `MONGODB_URI` is unset or connection timed out (`15000ms`), triggering in-memory fallback | Start MongoDB locally or set a valid `MONGODB_URI` in `backend/.env`. Note: automated background schedules also require MongoDB (`schedulerService.js`). |
+| **Playwright browser fails to launch** | Chromium binary missing or missing Linux libs | Run `npx playwright install chromium` (or `npx playwright install --with-deps chromium` on Linux) inside `backend/`. |
+| **Voice Narration reads out raw symbols or won't stop** | Older browser speech queue or stale tab speech state | Toggle **AI Voice Narration** off in **Settings** (`stopSpeaking()` cancels active utterance immediately). `voiceNarration.ts` automatically strips URLs, UUIDs, and 6+ digit numeric IDs. |
